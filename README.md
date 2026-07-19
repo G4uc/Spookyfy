@@ -8,7 +8,7 @@ Self-hosted Spotify alternative running on a Raspberry Pi 5, built on top of
 | Piece | What it does |
 |---|---|
 | `docker-compose.yml` | Runs Navidrome (music server) + nginx (Spookyfi frontend) |
-| `webui/index.html` | The Spookyfi single-page app — custom purple/glass UI talking to Navidrome's Subsonic API (login, albums, artists, songs, playlists, radios, shares, favourites, streaming, scrobbling) |
+| `webui/index.html` | The Spookyfi single-page app — custom purple/glass UI talking to Navidrome's Subsonic API (home shelves, album & artist pages, global search, playlists, liked songs, radios, favourites, queue panel, media-key/lock-screen integration, streaming, scrobbling) |
 | `nginx/spookyfi.conf` | Serves the frontend at `/ui/` and proxies everything else to Navidrome |
 
 ## Setup

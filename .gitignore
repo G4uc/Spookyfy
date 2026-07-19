@@ -1,5 +1,9 @@
 # Navidrome runtime data (database, cache) — not source
 navidrome/data/
 
+# Local Windows dev setup (binary, runtime data, generated test music)
+navidrome-win/
+music-test/
+
 # Claude Code local settings
 .claude/
