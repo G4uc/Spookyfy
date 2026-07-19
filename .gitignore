@@ -1,0 +1,5 @@
+# Navidrome runtime data (database, cache) — not source
+navidrome/data/
+
+# Claude Code local settings
+.claude/

@@ -1,0 +1,581 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spookyfi</title>
+<style>
+  body { margin: 0; background: oklch(8% 0.02 320); }
+  * { box-sizing: border-box; font-family: -apple-system, 'Helvetica Neue', Helvetica, Arial, sans-serif; }
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-thumb { background: oklch(30% 0.04 320); border-radius: 8px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  input[type="range"] { -webkit-appearance: none; appearance: none; background: transparent; }
+  input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 12px; height: 12px; border-radius: 50%; background: #fff; opacity: 0; transition: opacity .15s; }
+  .prog:hover input[type="range"]::-webkit-slider-thumb { opacity: 1; }
+  a { color: oklch(78% 0.16 330); text-decoration: none; }
+  a:hover { color: oklch(84% 0.15 330); }
+  .menu-row:hover { background: oklch(30% 0.12 340 / 0.4); }
+  .navitem { display:flex;align-items:center;gap:14px;padding:9px 20px;font-size:14px;border-left:3px solid transparent;color:oklch(72% 0.02 320);cursor:pointer; }
+  .navitem:hover { color:#fff; }
+  .navitem.active { background:linear-gradient(90deg, oklch(30% 0.12 340), transparent);border-left-color:oklch(62% 0.2 340);color:oklch(96% 0.01 320);font-weight:700; }
+  .plitem { display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 20px;font-size:14px;border-left:3px solid transparent;color:oklch(72% 0.02 320);cursor:pointer; }
+  .plitem:hover { color:#fff; }
+  .plitem.active { background:linear-gradient(90deg, oklch(30% 0.12 340), transparent);border-left-color:oklch(62% 0.2 340);color:oklch(96% 0.01 320); }
+  .card { background:oklch(18% 0.03 325 / 0.7);backdrop-filter:blur(6px);border-radius:10px;overflow:hidden;border:1px solid oklch(28% 0.04 330 / 0.7);cursor:pointer; }
+  .card.playing { border-color:oklch(62% 0.2 340); }
+  .songrow { display:flex;align-items:center;gap:14px;padding:10px 14px;border-radius:8px;cursor:pointer; }
+  .songrow:hover { background:oklch(30% 0.12 340 / 0.25); }
+  .songrow.playing { background:oklch(24% 0.08 340 / 0.6); }
+  .chip { border-radius:16px;padding:6px 14px;font-size:12.5px;cursor:pointer;font-weight:600;border:1px solid oklch(35% 0.03 320);background:transparent;color:oklch(75% 0.02 320); }
+  .chip.on { background:oklch(55% 0.18 340);border-color:oklch(55% 0.18 340);color:#fff; }
+  .iconbtn { background:none;border:none;color:oklch(80% 0.02 320);cursor:pointer;padding:8px;display:flex; }
+  .spin { transition: transform .5s ease; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+"use strict";
+/* ================= state ================= */
+const S = {
+  auth: null, // {u, st, sl}
+  view: { kind: 'albums', nav: 'recently-added', playlist: null, artist: null, title: 'Recently Added' },
+  albums: [], artists: [], songs: [], radios: [], shares: [], playlists: [], genres: [],
+  items: [],           // items for current view (unfiltered)
+  q: '', filterOpen: false, activeGenres: [],
+  itemsPerPage: 18, refreshDeg: 0, accountOpen: false, activityOn: false,
+  albumsExpanded: true, playlistsExpanded: true, sidebarOpen: false,
+  queue: [], qi: -1, isPlaying: false, shuffleOn: false, repeatOn: false,
+  muted: false, volume: 65, progress: 0, elapsed: 0, duration: 0,
+  favSongIds: new Set(), favAlbumIds: new Set(), scrobbled: false,
+};
+const ALBUM_NAV = [
+  { id:'all', label:'All', type:'alphabeticalByName' },
+  { id:'random', label:'Random', type:'random' },
+  { id:'favourites', label:'Favourites', type:'starred' },
+  { id:'top-rated', label:'Top Rated', type:'highest' },
+  { id:'recently-added', label:'Recently Added', type:'newest' },
+  { id:'recently-played', label:'Recently Played', type:'recent' },
+  { id:'most-played', label:'Most Played', type:'frequent' },
+];
+const LIB_NAV = [ {id:'artists',label:'Artists'}, {id:'songs',label:'Songs'}, {id:'radios',label:'Radios'}, {id:'shares',label:'Shares'} ];
+const ICONS = {
+  target:'<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"></circle><circle cx="12" cy="12" r="3"></circle></svg>',
+  shuffle:'<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="16 3 21 3 21 8"></polyline><line x1="4" y1="20" x2="21" y2="3"></line><polyline points="21 16 21 21 16 21"></polyline><line x1="15" y1="15" x2="21" y2="21"></line><line x1="4" y1="4" x2="9" y2="9"></line></svg>',
+  heart:'<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.6l-1-1a5.5 5.5 0 0 0-7.8 7.8l1 1L12 21l7.8-7.6 1-1a5.5 5.5 0 0 0 0-7.8z"></path></svg>',
+  star:'<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15 9 22 9.5 17 14.5 18.5 22 12 18 5.5 22 7 14.5 2 9.5 9 9 12 2"></polygon></svg>',
+  plus:'<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="14" height="14" rx="2"></rect><line x1="10" y1="9" x2="10" y2="15"></line><line x1="7" y1="12" x2="13" y2="12"></line></svg>',
+  clock:'<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="6" width="16" height="14" rx="2"></rect><path d="M8 3v4M15 3v4"></path></svg>',
+  repeat:'<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="17 1 21 5 17 9"></polyline><path d="M3 11V9a4 4 0 0 1 4-4h14"></path><polyline points="7 23 3 19 7 15"></polyline><path d="M21 13v2a4 4 0 0 1-4 4H3"></path></svg>',
+  mic:'<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="2" width="6" height="12" rx="3"></rect><path d="M5 10a7 7 0 0 0 14 0M12 19v3"></path></svg>',
+  note:'<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg>',
+  radio:'<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="14" r="4"></circle><path d="M4 14a8 8 0 0 1 16 0"></path><path d="M2 9L14 2l8 4"></path></svg>',
+  share:'<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><line x1="8.6" y1="10.6" x2="15.4" y2="6.4"></line><line x1="8.6" y1="13.4" x2="15.4" y2="17.6"></line></svg>',
+};
+const LIB_ICON = { artists: ICONS.mic, songs: ICONS.note, radios: ICONS.radio, shares: ICONS.share };
+const ALB_ICON = { all: ICONS.target, random: ICONS.shuffle, favourites: ICONS.heart, 'top-rated': ICONS.star, 'recently-added': ICONS.plus, 'recently-played': ICONS.clock, 'most-played': ICONS.repeat };
+
+/* ================= api ================= */
+function subUrl(method, params) {
+  const p = new URLSearchParams({ u: S.auth.u, t: S.auth.st, s: S.auth.sl, v: '1.16.1', c: 'spookyfi', f: 'json', ...params });
+  return `/rest/${method}?${p}`;
+}
+async function sub(method, params = {}) {
+  const r = await fetch(subUrl(method, params));
+  const j = await r.json();
+  const sr = j['subsonic-response'];
+  if (sr.status !== 'ok') throw new Error(sr.error ? sr.error.message : 'API error');
+  return sr;
+}
+const coverUrl = (id, size) => subUrl('getCoverArt', { id, size });
+const streamUrl = (id) => subUrl('stream', { id });
+
+/* ================= auth ================= */
+function loadAuth() { try { S.auth = JSON.parse(localStorage.getItem('sf-auth')); } catch (e) { S.auth = null; } }
+async function login(user, pass) {
+  const r = await fetch('/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: user, password: pass }) });
+  if (!r.ok) throw new Error(r.status === 401 ? 'Wrong username or password' : 'Login failed (' + r.status + ')');
+  const j = await r.json();
+  S.auth = { u: user, st: j.subsonicToken, sl: j.subsonicSalt };
+  localStorage.setItem('sf-auth', JSON.stringify(S.auth));
+}
+function logout() { localStorage.removeItem('sf-auth'); S.auth = null; render(); }
+
+/* ================= data loading ================= */
+async function loadSidebar() {
+  try { const r = await sub('getPlaylists'); S.playlists = (r.playlists && r.playlists.playlist) || []; } catch (e) { S.playlists = []; }
+  try { const g = await sub('getGenres'); S.genres = ((g.genres && g.genres.genre) || []).map(x => x.value).filter(Boolean).slice(0, 12); } catch (e) { S.genres = []; }
+}
+async function loadView() {
+  const v = S.view;
+  S.items = [];
+  try {
+    if (v.kind === 'albums') {
+      const def = ALBUM_NAV.find(a => a.id === v.nav);
+      const r = await sub('getAlbumList2', { type: def.type, size: 500 });
+      S.items = (r.albumList2 && r.albumList2.album) || [];
+      S.items.forEach(a => { if (a.starred) S.favAlbumIds.add(a.id); });
+    } else if (v.kind === 'artist-albums') {
+      const r = await sub('getArtist', { id: v.artist.id });
+      S.items = (r.artist && r.artist.album) || [];
+    } else if (v.kind === 'artists') {
+      const r = await sub('getArtists');
+      S.items = ((r.artists && r.artists.index) || []).flatMap(ix => ix.artist || []);
+    } else if (v.kind === 'songs') {
+      const r = await sub('getRandomSongs', { size: 500 });
+      S.items = (r.randomSongs && r.randomSongs.song) || [];
+    } else if (v.kind === 'radios') {
+      const r = await sub('getInternetRadioStations');
+      S.items = ((r.internetRadioStations && r.internetRadioStations.internetRadioStation) || []);
+    } else if (v.kind === 'shares') {
+      const r = await sub('getShares');
+      S.items = ((r.shares && r.shares.share) || []);
+    } else if (v.kind === 'playlist') {
+      const r = await sub('getPlaylist', { id: v.playlist.id });
+      S.items = (r.playlist && r.playlist.entry) || [];
+    }
+  } catch (e) { console.warn('loadView', e); }
+  render();
+}
+function go(view) { S.view = view; S.q = ''; S.sidebarOpen = false; S.accountOpen = false; render(); loadView(); }
+
+/* ================= player ================= */
+const audio = new Audio();
+audio.volume = S.volume / 100;
+audio.addEventListener('timeupdate', () => {
+  S.elapsed = audio.currentTime; S.duration = audio.duration || 0;
+  S.progress = S.duration ? (audio.currentTime / S.duration) * 100 : 0;
+  if (!S.scrobbled && S.duration > 30 && audio.currentTime > S.duration / 2) {
+    S.scrobbled = true;
+    const cur = S.queue[S.qi];
+    if (cur && cur.id) fetch(subUrl('scrobble', { id: cur.id, submission: 'true' })).catch(() => {});
+  }
+  updatePlayerBar();
+});
+audio.addEventListener('ended', () => { next(true); });
+audio.addEventListener('play', () => { S.isPlaying = true; updatePlayerBar(); });
+audio.addEventListener('pause', () => { S.isPlaying = false; updatePlayerBar(); });
+
+function playQueue(songs, start) {
+  S.queue = songs; S.qi = start;
+  startCurrent();
+}
+function startCurrent() {
+  const cur = S.queue[S.qi];
+  if (!cur) return;
+  S.scrobbled = false;
+  audio.src = cur.streamOverride || streamUrl(cur.id);
+  audio.play().catch(e => console.warn(e));
+  render();
+}
+function togglePlay() { if (!audio.src) return; if (audio.paused) audio.play(); else audio.pause(); }
+function next(fromEnded) {
+  if (!S.queue.length) return;
+  if (S.qi + 1 < S.queue.length) { S.qi++; startCurrent(); }
+  else if (S.repeatOn) { S.qi = 0; startCurrent(); }
+  else if (!fromEnded) { S.qi = 0; startCurrent(); }
+}
+function prev() {
+  if (!S.queue.length) return;
+  if (audio.currentTime > 3) { audio.currentTime = 0; return; }
+  S.qi = (S.qi - 1 + S.queue.length) % S.queue.length; startCurrent();
+}
+function toggleShuffle() {
+  S.shuffleOn = !S.shuffleOn;
+  if (S.shuffleOn && S.queue.length > 1) {
+    const cur = S.queue[S.qi];
+    const rest = S.queue.filter((x, i) => i !== S.qi);
+    for (let i = rest.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [rest[i], rest[j]] = [rest[j], rest[i]]; }
+    S.queue = [cur, ...rest]; S.qi = 0;
+  }
+  updatePlayerBar();
+}
+async function playAlbum(al) {
+  try {
+    const r = await sub('getAlbum', { id: al.id });
+    const songs = (r.album && r.album.song) || [];
+    if (songs.length) playQueue(songs, 0);
+  } catch (e) { console.warn(e); }
+}
+function fmt(sec) { sec = Math.round(sec || 0); return Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0'); }
+
+async function toggleFavSong(id) {
+  const has = S.favSongIds.has(id);
+  try { await sub(has ? 'unstar' : 'star', { id }); if (has) S.favSongIds.delete(id); else S.favSongIds.add(id); } catch (e) {}
+  updatePlayerBar();
+}
+async function toggleFavAlbum(id, ev) {
+  if (ev) ev.stopPropagation();
+  const has = S.favAlbumIds.has(id);
+  try { await sub(has ? 'unstar' : 'star', { albumId: id }); if (has) S.favAlbumIds.delete(id); else S.favAlbumIds.add(id); } catch (e) {}
+  render();
+}
+
+/* ================= filtering ================= */
+function visibleItems() {
+  const q = S.q.trim().toLowerCase();
+  let items = S.items;
+  if (S.view.kind === 'albums' || S.view.kind === 'artist-albums') {
+    if (S.activeGenres.length) items = items.filter(a => S.activeGenres.includes(a.genre));
+    if (q) items = items.filter(a => (a.name || '').toLowerCase().includes(q) || (a.artist || '').toLowerCase().includes(q));
+  } else if (S.view.kind === 'artists') {
+    if (q) items = items.filter(a => (a.name || '').toLowerCase().includes(q));
+  } else if (S.view.kind === 'songs' || S.view.kind === 'playlist') {
+    if (q) items = items.filter(s => (s.title || '').toLowerCase().includes(q) || (s.artist || '').toLowerCase().includes(q));
+  }
+  return items;
+}
+
+/* ================= rendering ================= */
+const app = document.getElementById('app');
+const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+const vw = () => window.innerWidth;
+const isPhone = () => vw() < 700;
+const isOverlay = () => vw() < 1024;
+
+function render() {
+  if (!S.auth) { renderLogin(); return; }
+  const phone = isPhone(), overlay = isOverlay();
+  const playerH = phone ? 68 : 84;
+  const v = S.view;
+  const items = visibleItems();
+  const shown = items.slice(0, S.itemsPerPage);
+  const activeLabel = v.kind === 'playlist' ? v.playlist.name : v.kind === 'artist-albums' ? v.artist.name :
+    (ALBUM_NAV.find(a => a.id === v.nav) || LIB_NAV.find(a => a.id === v.nav) || {}).label || '';
+
+  app.innerHTML = `
+  <div style="width:100%;height:100vh;position:relative;display:flex;flex-direction:column;color:oklch(92% 0.01 320);overflow:hidden">
+    <div style="position:absolute;inset:0;z-index:0;background:
+        radial-gradient(ellipse 620px 520px at 8% 15%, oklch(26% 0.13 345), transparent 60%),
+        radial-gradient(ellipse 700px 600px at 92% 8%, oklch(20% 0.12 300), transparent 62%),
+        radial-gradient(ellipse 750px 650px at 65% 85%, oklch(7% 0.02 320), transparent 68%),
+        radial-gradient(ellipse 600px 500px at 25% 90%, oklch(18% 0.1 335), transparent 65%),
+        oklch(6% 0.015 320);filter:blur(50px) saturate(1.15)"></div>
+
+    <div style="height:56px;flex-shrink:0;position:relative;z-index:30;display:flex;align-items:center;justify-content:space-between;padding:0 20px;background:linear-gradient(180deg, oklch(26% 0.1 335 / 0.9), oklch(14% 0.04 330 / 0.9));border-bottom:1px solid oklch(30% 0.05 330 / 0.5);backdrop-filter:blur(10px)">
+      <div style="display:flex;align-items:center;gap:18px">
+        <button class="iconbtn" style="color:oklch(92% 0.01 320);padding:4px" aria-label="Menu" onclick="UI.toggleSidebar()">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="18" x2="21" y2="18"></line></svg>
+        </button>
+        <div style="font-size:15px;font-weight:600;letter-spacing:0.2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:${phone ? '140px' : '360px'}">${esc(activeLabel)}</div>
+      </div>
+      <div style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:flex;align-items:center;gap:9px">
+        <div id="sf-eye" style="width:26px;height:26px;border-radius:50%;background:oklch(60% 0.2 340);position:relative;overflow:hidden;flex-shrink:0">
+          <div id="sf-pupil" style="position:absolute;width:15px;height:15px;border-radius:50%;background:oklch(14% 0.04 330);top:5.5px;left:5.5px;transition:top .12s ease-in-out,left .12s ease-in-out,transform .12s ease-out"></div>
+        </div>
+        <div style="font-size:17px;font-weight:700;letter-spacing:0.5px;color:#fff;display:${vw() < 420 ? 'none' : 'block'}">Spookyfi</div>
+      </div>
+      <div style="display:flex;align-items:center;gap:22px;position:relative">
+        <svg id="sf-refresh" class="spin" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="cursor:pointer;opacity:0.85;transform:rotate(${S.refreshDeg}deg);display:${phone ? 'none' : 'block'}" onclick="UI.refresh()"><polyline points="23 4 23 10 17 10"></polyline><polyline points="1 20 1 14 7 14"></polyline><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg>
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="currentColor" style="cursor:pointer;opacity:${S.isPlaying ? 1 : 0.5}" onclick="UI.togglePlay()"><polygon points="6 3 20 12 6 21 6 3"></polygon></svg>
+        <div style="width:30px;height:30px;border-radius:50%;background:oklch(50% 0.2 335);display:flex;align-items:center;justify-content:center;cursor:pointer" onclick="UI.toggleAccount()">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="8" r="4"></circle><path d="M4 21c0-4 4-6 8-6s8 2 8 6"></path></svg>
+        </div>
+        ${S.accountOpen ? `
+        <div style="position:absolute;top:40px;right:0;background:oklch(16% 0.05 330);border:1px solid oklch(30% 0.05 330);border-radius:10px;padding:6px;width:170px;box-shadow:0 10px 30px rgba(0,0,0,0.5);z-index:50">
+          <div class="menu-row" style="padding:8px 10px;font-size:13px;border-radius:6px;color:oklch(70% 0.02 320)">${esc(S.auth.u)}</div>
+          <div class="menu-row" style="padding:8px 10px;font-size:13px;border-radius:6px;cursor:pointer" onclick="window.open('/app/','_blank')">Admin (Navidrome)</div>
+          <div class="menu-row" style="padding:8px 10px;font-size:13px;border-radius:6px;cursor:pointer;color:oklch(70% 0.15 20)" onclick="UI.logout()">Log out</div>
+        </div>` : ''}
+      </div>
+    </div>
+
+    <div style="flex:1;display:flex;min-height:0;position:relative;z-index:1">
+      ${overlay && S.sidebarOpen ? `<div onclick="UI.closeSidebar()" style="position:fixed;top:56px;bottom:${playerH}px;left:0;right:0;background:rgba(0,0,0,0.55);z-index:15"></div>` : ''}
+
+      <div style="width:${overlay ? (phone ? '82%' : '270px') : '250px'};flex-shrink:0;background:oklch(8% 0.02 325 / 0.92);backdrop-filter:blur(12px);border-right:1px solid oklch(25% 0.04 330 / 0.5);overflow-y:auto;padding:18px 0 90px;position:${overlay ? 'fixed' : 'relative'};top:${overlay ? '56px' : 'auto'};bottom:${overlay ? '0' : 'auto'};left:${overlay ? '0' : 'auto'};height:${overlay ? 'calc(100vh - 56px)' : 'auto'};z-index:20;transform:${overlay ? (S.sidebarOpen ? 'translateX(0)' : 'translateX(-105%)') : 'none'};transition:transform .25s ease;box-shadow:${overlay && S.sidebarOpen ? '10px 0 40px rgba(0,0,0,0.5)' : 'none'}">
+
+        <div style="display:flex;align-items:center;justify-content:space-between;padding:0 20px 12px;cursor:pointer" onclick="UI.togglePlaylists()">
+          <div style="display:flex;align-items:center;gap:8px;color:oklch(95% 0.01 320);font-weight:700;font-size:14px;letter-spacing:0.3px;text-transform:uppercase">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg>
+            Playlists
+          </div>
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" style="transform:rotate(${S.playlistsExpanded ? 0 : -90}deg);transition:transform .15s"><polyline points="6 9 12 15 18 9"></polyline></svg>
+        </div>
+        ${S.playlistsExpanded ? S.playlists.map(pl => `
+          <div class="plitem ${v.kind === 'playlist' && v.playlist.id === pl.id ? 'active' : ''}" onclick='UI.openPlaylist(${JSON.stringify({ id: pl.id, name: pl.name }).replace(/'/g, "&#39;")})'>
+            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(pl.name)}</span>
+            <span style="font-size:11px;color:oklch(55% 0.02 320);flex-shrink:0">${pl.songCount || 0}</span>
+          </div>`).join('') || (S.playlistsExpanded ? '<div style="padding:4px 20px;font-size:12.5px;color:oklch(50% 0.02 320)">No playlists yet</div>' : '') : ''}
+
+        <div style="height:1px;background:oklch(25% 0.04 330 / 0.5);margin:14px 20px"></div>
+
+        ${LIB_NAV.map(it => `
+          <div class="navitem ${v.nav === it.id ? 'active' : ''}" onclick="UI.nav('${it.id}')">
+            <span style="display:flex;width:18px;height:18px;flex-shrink:0">${LIB_ICON[it.id]}</span>${it.label}
+          </div>`).join('')}
+
+        <div style="height:1px;background:oklch(25% 0.04 330 / 0.5);margin:14px 20px"></div>
+
+        <div style="display:flex;align-items:center;justify-content:space-between;padding:0 20px 12px;cursor:pointer" onclick="UI.toggleAlbums()">
+          <div style="display:flex;align-items:center;gap:8px;color:oklch(95% 0.01 320);font-weight:700;font-size:14px;letter-spacing:0.3px;text-transform:uppercase">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 18 12 6 20 6 4"></polygon></svg>
+            Albums
+          </div>
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" style="transform:rotate(${S.albumsExpanded ? 0 : -90}deg);transition:transform .15s"><polyline points="6 9 12 15 18 9"></polyline></svg>
+        </div>
+        ${S.albumsExpanded ? ALBUM_NAV.map(it => `
+          <div class="navitem ${v.kind === 'albums' && v.nav === it.id ? 'active' : ''}" onclick="UI.nav('${it.id}')">
+            <span style="display:flex;width:18px;height:18px;flex-shrink:0">${ALB_ICON[it.id]}</span>${it.label}
+          </div>`).join('') : ''}
+      </div>
+
+      <div style="flex:1;display:flex;flex-direction:column;min-width:0;overflow-y:auto;padding-bottom:${playerH + 8}px">
+        <div style="padding:28px 32px 16px;display:flex;align-items:center;gap:16px;flex-wrap:wrap">
+          <div style="position:relative;flex:1;min-width:260px;max-width:420px">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="oklch(60% 0.02 320)" stroke-width="2" style="position:absolute;left:14px;top:50%;transform:translateY(-50%)"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+            <input id="sf-search" placeholder="Search" value="${esc(S.q)}" oninput="UI.search(this.value)" style="width:100%;background:oklch(20% 0.03 320 / 0.7);border:1px solid oklch(30% 0.04 330 / 0.6);border-radius:22px;padding:11px 16px 11px 40px;color:#fff;font-size:14px;outline:none" />
+          </div>
+          <div style="flex:1"></div>
+          <button onclick="UI.toggleFilter()" style="display:flex;align-items:center;gap:8px;background:${(S.filterOpen || S.activeGenres.length) ? 'oklch(60% 0.2 340)' : 'oklch(32% 0.04 330)'};border:none;color:#fff;padding:11px 20px;border-radius:22px;font-weight:700;font-size:13px;letter-spacing:0.4px;cursor:pointer;text-transform:uppercase">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"></polygon></svg>
+            Add filter
+          </button>
+          <button class="iconbtn" onclick="UI.cyclePerPage()">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="1.6"></circle><circle cx="12" cy="12" r="1.6"></circle><circle cx="12" cy="19" r="1.6"></circle></svg>
+          </button>
+        </div>
+
+        ${S.filterOpen ? `<div style="padding:0 32px 16px;display:flex;gap:10px;flex-wrap:wrap">
+          ${S.genres.map(g => `<button class="chip ${S.activeGenres.includes(g) ? 'on' : ''}" onclick="UI.toggleGenre('${esc(g)}')">${esc(g)}</button>`).join('')}
+        </div>` : ''}
+
+        <div style="padding:4px 32px 24px">${renderView(shown, phone)}</div>
+
+        <div style="margin-top:auto;display:flex;align-items:center;justify-content:space-between;padding:14px 32px;font-size:13px;color:oklch(65% 0.02 320)">
+          <div style="display:flex;align-items:center;gap:8px;cursor:pointer" onclick="UI.cyclePerPage()">Items per page: <span style="color:#fff;font-weight:600">${S.itemsPerPage}</span>
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"></polyline></svg>
+          </div>
+          <div>${items.length ? `1-${Math.min(items.length, S.itemsPerPage)} of ${items.length}` : '0 of 0'}</div>
+        </div>
+      </div>
+    </div>
+
+    <div id="sf-player" style="height:${playerH}px;flex-shrink:0;position:relative;z-index:25;background:oklch(8% 0.02 325 / 0.9);backdrop-filter:blur(12px);border-top:1px solid oklch(25% 0.04 330 / 0.5);display:flex;align-items:center;padding:0 14px;gap:14px"></div>
+  </div>`;
+  updatePlayerBar();
+  wireEye();
+}
+
+function renderView(shown, phone) {
+  const v = S.view, cardW = phone ? 'calc(50% - 11px)' : (vw() < 1024 ? '170px' : '220px');
+  if (v.kind === 'albums' || v.kind === 'artist-albums') {
+    if (!shown.length) return `<div style="color:oklch(60% 0.02 320);font-size:14px;padding:20px 4px">${v.nav === 'favourites' ? 'No favourites yet — tap the heart on an album or track to save it here.' : 'No albums here yet. Drop music into the library and it will appear.'}</div>`;
+    return `<div style="display:flex;flex-wrap:wrap;gap:22px">` + shown.map((a, i) => `
+      <div class="card ${S.queue.length && S.queue[S.qi] && S.queue[S.qi].albumId === a.id ? 'playing' : ''}" style="width:${cardW}" onclick='UI.playAlbumById(${JSON.stringify(a.id)})'>
+        <div style="width:100%;aspect-ratio:1;position:relative;background:oklch(14% 0.03 325)">
+          <img src="${coverUrl(a.coverArt || a.id, 300)}" loading="lazy" style="width:100%;height:100%;object-fit:cover;display:block" onerror="this.style.display='none'">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="${S.favAlbumIds.has(a.id) ? 'oklch(62% 0.2 340)' : 'none'}" stroke="#fff" stroke-width="1.8" style="position:absolute;top:8px;right:8px;filter:drop-shadow(0 1px 3px rgba(0,0,0,.7))" onclick='UI.favAlbum(${JSON.stringify(a.id)}, event)'><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.6l-1-1a5.5 5.5 0 0 0-7.8 7.8l1 1L12 21l7.8-7.6 1-1a5.5 5.5 0 0 0 0-7.8z"></path></svg>
+        </div>
+        <div style="padding:12px 14px 14px">
+          <div style="font-weight:700;font-size:14px;color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(a.name)}</div>
+          <div style="font-size:13px;color:oklch(68% 0.02 320);margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(a.artist)}</div>
+        </div>
+      </div>`).join('') + `</div>`;
+  }
+  if (v.kind === 'artists') {
+    if (!shown.length) return '<div style="color:oklch(60% 0.02 320);font-size:14px;padding:20px 4px">No artists yet.</div>';
+    return `<div style="display:flex;flex-wrap:wrap;gap:24px">` + shown.map(ar => `
+      <div style="width:140px;text-align:center;cursor:pointer" onclick='UI.openArtist(${JSON.stringify({ id: ar.id, name: ar.name }).replace(/'/g, "&#39;")})'>
+        <div style="width:120px;height:120px;border-radius:50%;background:oklch(30% 0.14 340);margin:0 auto 10px;display:flex;align-items:center;justify-content:center;font-size:32px;font-weight:700;color:#fff;overflow:hidden">
+          ${ar.coverArt ? `<img src="${coverUrl(ar.coverArt, 240)}" loading="lazy" style="width:100%;height:100%;object-fit:cover" onerror="this.remove()">` : esc((ar.name || '?')[0])}
+        </div>
+        <div style="font-size:13.5px;font-weight:600;color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(ar.name)}</div>
+      </div>`).join('') + `</div>`;
+  }
+  if (v.kind === 'songs' || v.kind === 'playlist') {
+    if (!shown.length) return '<div style="color:oklch(60% 0.02 320);font-size:14px;padding:20px 4px">No songs here yet.</div>';
+    return `<div style="display:flex;flex-direction:column;gap:2px">` + shown.map((s, i) => `
+      <div class="songrow ${S.queue[S.qi] && S.queue[S.qi].id === s.id ? 'playing' : ''}" onclick="UI.playSongAt(${i})">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" style="color:oklch(70% 0.02 320);flex-shrink:0"><polygon points="5 3 21 12 5 21 5 3"></polygon></svg>
+        <div style="flex:1;min-width:0">
+          <div style="font-size:14px;font-weight:600;color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(s.title)}</div>
+          <div style="font-size:12.5px;color:oklch(65% 0.02 320);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(s.artist)} · ${esc(s.album)}</div>
+        </div>
+        <div style="font-size:12.5px;color:oklch(60% 0.02 320);flex-shrink:0">${fmt(s.duration)}</div>
+      </div>`).join('') + `</div>`;
+  }
+  if (v.kind === 'radios') {
+    if (!shown.length) return '<div style="color:oklch(60% 0.02 320);font-size:14px;padding:20px 4px">No radio stations configured. Add them in Admin → Radios.</div>';
+    return `<div style="display:flex;flex-direction:column;gap:2px">` + shown.map((r, i) => `
+      <div class="songrow" onclick="UI.playRadioAt(${i})">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="oklch(78% 0.16 340)" stroke-width="2"><circle cx="12" cy="14" r="4"></circle><path d="M4 14a8 8 0 0 1 16 0"></path><path d="M2 9L14 2l8 4"></path></svg>
+        <div style="font-size:14px;font-weight:600;color:#fff">${esc(r.name)}</div>
+      </div>`).join('') + `</div>`;
+  }
+  if (v.kind === 'shares') {
+    if (!shown.length) return '<div style="color:oklch(60% 0.02 320);font-size:14px;padding:20px 4px">No shares yet.</div>';
+    return `<div style="display:flex;flex-direction:column;gap:2px">` + shown.map(sh => `
+      <a class="songrow" href="${esc(sh.url)}" target="_blank" style="color:inherit">
+        <div style="font-size:14px;font-weight:600;color:#fff">${esc(sh.description || sh.id)}</div>
+      </a>`).join('') + `</div>`;
+  }
+  return '';
+}
+
+function updatePlayerBar() {
+  const el = document.getElementById('sf-player');
+  if (!el) return;
+  const phone = isPhone();
+  const cur = S.queue[S.qi] || null;
+  const artSize = phone ? 42 : 56;
+  const favOn = cur && S.favSongIds.has(cur.id);
+  el.innerHTML = `
+    <div style="display:flex;align-items:center;gap:12px;width:${phone ? 'auto' : '260px'};min-width:0;flex-shrink:0">
+      <div style="width:${artSize}px;height:${artSize}px;border-radius:6px;background:oklch(20% 0.05 330);flex-shrink:0;overflow:hidden">
+        ${cur && cur.coverArt ? `<img src="${coverUrl(cur.coverArt, 112)}" style="width:100%;height:100%;object-fit:cover">` : ''}
+      </div>
+      <div style="min-width:0">
+        <div style="font-size:13.5px;font-weight:600;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${cur ? esc(cur.title || cur.name) : 'Nothing playing'}</div>
+        <div style="font-size:12.5px;color:oklch(65% 0.02 320);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${cur ? esc(cur.artist || '') : 'Pick an album or song'}</div>
+      </div>
+      ${cur && cur.id ? `<svg width="16" height="16" viewBox="0 0 24 24" fill="${favOn ? 'oklch(62% 0.2 340)' : 'none'}" stroke="oklch(75% 0.02 320)" stroke-width="1.6" style="cursor:pointer;flex-shrink:0" onclick='UI.favSong(${JSON.stringify(cur.id)})'><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.6l-1-1a5.5 5.5 0 0 0-7.8 7.8l1 1L12 21l7.8-7.6 1-1a5.5 5.5 0 0 0 0-7.8z"></path></svg>` : ''}
+    </div>
+    <div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:6px;max-width:640px;margin:0 auto;min-width:0">
+      <div style="display:flex;align-items:center;gap:${phone ? '16px' : '22px'}">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" style="color:${S.shuffleOn ? 'oklch(65% 0.2 340)' : 'oklch(75% 0.02 320)'};cursor:pointer;display:${phone ? 'none' : 'block'}" onclick="UI.toggleShuffle()">${ICONS.shuffle.replace(/<svg[^>]*>|<\/svg>/g, '')}</svg>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" style="color:oklch(75% 0.02 320);cursor:pointer" onclick="UI.prev()"><polygon points="19 20 9 12 19 4 19 20"></polygon><rect x="5" y="4" width="2" height="16"></rect></svg>
+        <div style="width:34px;height:34px;border-radius:50%;background:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0" onclick="UI.togglePlay()">
+          ${S.isPlaying
+            ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="oklch(15% 0.02 320)"><rect x="6" y="4" width="4" height="16"></rect><rect x="14" y="4" width="4" height="16"></rect></svg>'
+            : '<svg width="14" height="14" viewBox="0 0 24 24" fill="oklch(15% 0.02 320)" style="margin-left:2px"><polygon points="5 3 21 12 5 21 5 3"></polygon></svg>'}
+        </div>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" style="color:oklch(75% 0.02 320);cursor:pointer" onclick="UI.next()"><polygon points="5 4 15 12 5 20 5 4"></polygon><rect x="17" y="4" width="2" height="16"></rect></svg>
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="${S.repeatOn ? 'oklch(65% 0.2 340)' : 'oklch(75% 0.02 320)'}" stroke-width="2" stroke-linecap="round" style="cursor:pointer;display:${phone ? 'none' : 'block'}" onclick="UI.toggleRepeat()"><polyline points="17 1 21 5 17 9"></polyline><path d="M3 11V9a4 4 0 0 1 4-4h14"></path><polyline points="7 23 3 19 7 15"></polyline><path d="M21 13v2a4 4 0 0 1-4 4H3"></path></svg>
+      </div>
+      <div class="prog" style="display:flex;align-items:center;gap:10px;width:100%">
+        <span style="font-size:11px;color:oklch(65% 0.02 320);width:34px;text-align:right;display:${phone ? 'none' : 'block'}">${fmt(S.elapsed)}</span>
+        <div style="flex:1;position:relative;height:4px;display:flex;align-items:center">
+          <div style="position:absolute;width:100%;height:4px;border-radius:2px;background:oklch(30% 0.03 320)"></div>
+          <div style="position:absolute;height:4px;border-radius:2px;background:oklch(60% 0.22 335);width:${S.progress}%"></div>
+          <input type="range" min="0" max="100" value="${S.progress}" oninput="UI.seek(this.value)" style="width:100%;position:relative;z-index:2" />
+        </div>
+        <span style="font-size:11px;color:oklch(65% 0.02 320);width:34px;display:${phone ? 'none' : 'block'}">${fmt(S.duration)}</span>
+      </div>
+    </div>
+    <div style="display:${phone ? 'none' : 'flex'};align-items:center;gap:10px;width:160px;justify-content:flex-end;flex-shrink:0">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="oklch(75% 0.02 320)" stroke-width="2" style="cursor:pointer;flex-shrink:0" onclick="UI.toggleMute()"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.5 8.5a5 5 0 0 1 0 7" style="opacity:${S.muted ? 0.25 : 1}"></path></svg>
+      <div class="prog" style="width:70px;flex-shrink:0;position:relative;height:4px;display:flex;align-items:center">
+        <div style="position:absolute;width:100%;height:4px;border-radius:2px;background:oklch(30% 0.03 320)"></div>
+        <div style="position:absolute;height:4px;border-radius:2px;background:oklch(62% 0.2 340);width:${S.muted ? 0 : S.volume}%"></div>
+        <input type="range" min="0" max="100" value="${S.muted ? 0 : S.volume}" oninput="UI.setVolume(this.value)" style="width:100%;position:relative;z-index:2" />
+      </div>
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="oklch(75% 0.02 320)" stroke-width="2" style="cursor:pointer;flex-shrink:0" onclick="UI.setVolume(100)"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.5 8.5a5 5 0 0 1 0 7"></path><path d="M18 5.5a9 9 0 0 1 0 13"></path></svg>
+    </div>`;
+}
+
+function renderLogin() {
+  app.innerHTML = `
+  <div style="width:100%;height:100vh;position:relative;display:flex;align-items:center;justify-content:center;color:oklch(92% 0.01 320)">
+    <div style="position:absolute;inset:0;z-index:0;background:
+        radial-gradient(ellipse 620px 520px at 8% 15%, oklch(26% 0.13 345), transparent 60%),
+        radial-gradient(ellipse 700px 600px at 92% 8%, oklch(20% 0.12 300), transparent 62%),
+        radial-gradient(ellipse 600px 500px at 25% 90%, oklch(18% 0.1 335), transparent 65%),
+        oklch(6% 0.015 320);filter:blur(50px) saturate(1.15)"></div>
+    <div style="position:relative;z-index:1;width:min(360px, 90vw);background:oklch(12% 0.03 325 / 0.85);backdrop-filter:blur(14px);border:1px solid oklch(28% 0.05 330 / 0.6);border-radius:16px;padding:34px 30px;box-shadow:0 20px 60px rgba(0,0,0,0.5)">
+      <div style="display:flex;align-items:center;gap:10px;justify-content:center;margin-bottom:6px">
+        <div id="sf-eye" style="width:34px;height:34px;border-radius:50%;background:oklch(60% 0.2 340);position:relative;overflow:hidden">
+          <div id="sf-pupil" style="position:absolute;width:19px;height:19px;border-radius:50%;background:oklch(14% 0.04 330);top:7.5px;left:7.5px;transition:top .12s,left .12s,transform .12s"></div>
+        </div>
+        <div style="font-size:24px;font-weight:800;letter-spacing:0.5px;color:#fff">Spookyfi</div>
+      </div>
+      <div style="text-align:center;font-size:13px;color:oklch(65% 0.02 320);margin-bottom:24px">Your music. Your server. 👻</div>
+      <div id="sf-err" style="display:none;background:oklch(30% 0.1 20 / 0.5);border:1px solid oklch(50% 0.15 20);color:oklch(85% 0.05 20);border-radius:8px;padding:9px 12px;font-size:13px;margin-bottom:14px"></div>
+      <input id="sf-user" placeholder="Username" autocomplete="username" style="width:100%;background:oklch(20% 0.03 320 / 0.7);border:1px solid oklch(30% 0.04 330 / 0.6);border-radius:10px;padding:12px 14px;color:#fff;font-size:14px;outline:none;margin-bottom:12px" />
+      <input id="sf-pass" placeholder="Password" type="password" autocomplete="current-password" style="width:100%;background:oklch(20% 0.03 320 / 0.7);border:1px solid oklch(30% 0.04 330 / 0.6);border-radius:10px;padding:12px 14px;color:#fff;font-size:14px;outline:none;margin-bottom:20px" />
+      <button id="sf-loginbtn" onclick="UI.doLogin()" style="width:100%;background:oklch(60% 0.2 340);border:none;color:#fff;padding:13px;border-radius:22px;font-weight:700;font-size:14px;letter-spacing:0.4px;cursor:pointer">SIGN IN</button>
+    </div>
+  </div>`;
+  wireEye();
+  const pass = document.getElementById('sf-pass');
+  pass.addEventListener('keydown', e => { if (e.key === 'Enter') UI.doLogin(); });
+}
+
+/* eye tracking + blink */
+let eyeTimers = [];
+function wireEye() {
+  eyeTimers.forEach(clearTimeout); eyeTimers = [];
+  const eye = document.getElementById('sf-eye'), pupil = document.getElementById('sf-pupil');
+  if (!eye || !pupil) return;
+  const base = (eye.offsetWidth - pupil.offsetWidth) / 2;
+  window.onmousemove = (e) => {
+    const r = eye.getBoundingClientRect();
+    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    const dx = e.clientX - cx, dy = e.clientY - cy;
+    const d = Math.min(Math.hypot(dx, dy), 60), a = Math.atan2(dy, dx), m = base;
+    pupil.style.top = (base + Math.sin(a) * d / 60 * m) + 'px';
+    pupil.style.left = (base + Math.cos(a) * d / 60 * m) + 'px';
+  };
+  const blink = () => {
+    const t = setTimeout(() => {
+      pupil.style.transform = 'scaleY(0.08)';
+      const t2 = setTimeout(() => { pupil.style.transform = ''; }, 130);
+      eyeTimers.push(t2); blink();
+    }, 15000 + Math.random() * 10000);
+    eyeTimers.push(t);
+  };
+  blink();
+}
+
+/* ================= UI actions ================= */
+const UI = {
+  toggleSidebar: () => { S.sidebarOpen = !S.sidebarOpen; render(); },
+  closeSidebar: () => { S.sidebarOpen = false; render(); },
+  toggleAlbums: () => { S.albumsExpanded = !S.albumsExpanded; render(); },
+  togglePlaylists: () => { S.playlistsExpanded = !S.playlistsExpanded; render(); },
+  toggleAccount: () => { S.accountOpen = !S.accountOpen; render(); },
+  toggleFilter: () => { S.filterOpen = !S.filterOpen; render(); },
+  toggleGenre: (g) => { const i = S.activeGenres.indexOf(g); if (i >= 0) S.activeGenres.splice(i, 1); else S.activeGenres.push(g); render(); },
+  cyclePerPage: () => { const opts = [12, 18, 24, 48]; S.itemsPerPage = opts[(opts.indexOf(S.itemsPerPage) + 1) % opts.length]; render(); },
+  search: (q) => {
+    S.q = q;
+    const el = document.getElementById('sf-search'); const pos = el ? el.selectionStart : 0;
+    render();
+    const el2 = document.getElementById('sf-search'); if (el2) { el2.focus(); el2.setSelectionRange(pos, pos); }
+  },
+  refresh: () => { S.refreshDeg += 360; loadSidebar().then(loadView); },
+  nav: (id) => {
+    if (LIB_NAV.some(l => l.id === id)) go({ kind: id, nav: id });
+    else go({ kind: 'albums', nav: id });
+  },
+  openPlaylist: (pl) => go({ kind: 'playlist', nav: null, playlist: pl }),
+  openArtist: (ar) => go({ kind: 'artist-albums', nav: 'artists', artist: ar }),
+  playAlbumById: (id) => { const al = S.items.find(a => a.id === id); if (al) playAlbum(al); },
+  playSongAt: (i) => { const list = visibleItems().slice(0, S.itemsPerPage); playQueue(list, i); },
+  playRadioAt: (i) => {
+    const list = visibleItems().slice(0, S.itemsPerPage); const r = list[i];
+    if (r) playQueue([{ id: null, title: r.name, artist: 'Internet radio', streamOverride: r.streamUrl }], 0);
+  },
+  favAlbum: (id, ev) => toggleFavAlbum(id, ev),
+  favSong: (id) => toggleFavSong(id),
+  togglePlay, prev, next, toggleShuffle,
+  toggleRepeat: () => { S.repeatOn = !S.repeatOn; updatePlayerBar(); },
+  toggleMute: () => { S.muted = !S.muted; audio.muted = S.muted; updatePlayerBar(); },
+  setVolume: (v) => { S.volume = Number(v); S.muted = false; audio.muted = false; audio.volume = S.volume / 100; updatePlayerBar(); },
+  seek: (pct) => { if (audio.duration) audio.currentTime = (pct / 100) * audio.duration; },
+  logout,
+  doLogin: async () => {
+    const u = document.getElementById('sf-user').value.trim();
+    const p = document.getElementById('sf-pass').value;
+    const err = document.getElementById('sf-err'); const btn = document.getElementById('sf-loginbtn');
+    if (!u || !p) return;
+    btn.textContent = 'SIGNING IN…'; btn.disabled = true;
+    try { await login(u, p); await loadSidebar(); render(); loadView(); }
+    catch (e) { err.style.display = 'block'; err.textContent = e.message; btn.textContent = 'SIGN IN'; btn.disabled = false; }
+  },
+};
+window.UI = UI;
+window.addEventListener('resize', () => render());
+
+/* ================= boot ================= */
+loadAuth();
+if (S.auth) {
+  render();
+  sub('ping').then(() => loadSidebar().then(loadView)).catch(() => { logout(); });
+} else {
+  render();
+}
+</script>
+</body>
+</html>
