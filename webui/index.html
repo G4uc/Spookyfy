@@ -1140,7 +1140,7 @@ function updatePlayerBar() {
     </div>
     <div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:6px;max-width:640px;margin:0 auto;min-width:0">
       <div style="display:flex;align-items:center;gap:${phone ? '16px' : '22px'}">
-        <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" style="color:${S.shuffleOn ? 'oklch(65% 0.2 340)' : 'oklch(75% 0.02 320)'};cursor:pointer;display:${phone ? 'none' : 'block'}" onclick="UI.toggleShuffle()">${ICONS.shuffle.replace(/<svg[^>]*>|<\/svg>/g, '')}</svg>
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="color:${S.shuffleOn ? 'oklch(65% 0.2 340)' : 'oklch(75% 0.02 320)'};cursor:pointer;display:${phone ? 'none' : 'block'}" onclick="UI.toggleShuffle()">${ICONS.shuffle.replace(/<svg[^>]*>|<\/svg>/g, '')}</svg>
         <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" style="color:oklch(75% 0.02 320);cursor:pointer" onclick="UI.prev()"><polygon points="19 20 9 12 19 4 19 20"></polygon><rect x="5" y="4" width="2" height="16"></rect></svg>
         <div style="width:34px;height:34px;border-radius:50%;background:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0" onclick="UI.togglePlay()">
           ${S.isPlaying
@@ -1471,7 +1471,23 @@ const UI = {
   toggleMute: () => { S.muted = !S.muted; audio.muted = S.muted; savePrefs(); updatePlayerBar(); },
   barDragStart: () => {
     barDrag = true;
-    window.addEventListener('pointerup', () => { barDrag = false; updatePlayerBar(); }, { once: true });
+    // If the drag ends without a pointerup (touch scroll takes over, a
+    // system dialog steals focus, etc.) barDrag would stay stuck true and
+    // freeze the whole player bar — including play/pause — since
+    // updatePlayerBar() no-ops while dragging. Release on whichever fires
+    // first, and always release on the next pointerdown/window blur too.
+    const release = () => {
+      if (!barDrag) return;
+      barDrag = false;
+      window.removeEventListener('pointerup', release);
+      window.removeEventListener('pointercancel', release);
+      window.removeEventListener('blur', release);
+      updatePlayerBar();
+    };
+    window.addEventListener('pointerup', release);
+    window.addEventListener('pointercancel', release);
+    window.addEventListener('blur', release);
+    setTimeout(release, 10000); // hard backstop — no legitimate drag lasts this long
   },
   setVolume: (v) => {
     S.volume = Number(v); S.muted = false; audio.muted = false; audio.volume = S.volume / 100;
