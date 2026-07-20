@@ -20,6 +20,26 @@ Self-hosted Spotify alternative running on a Raspberry Pi 5, built on top of
 
 Port 4533 is stock Navidrome (admin UI), port 4534 is Spookyfi.
 
+## Recommendations ("the algorithm")
+
+The UI has autoplay (queue ends → similar songs keep playing), per-song/artist/album
+radio, and a "Made for you" home shelf. They get smarter in three steps:
+
+1. **Last.fm key** (5 min, biggest win): get a free API key at https://www.last.fm/api,
+   uncomment `ND_LASTFM_APIKEY`/`ND_LASTFM_SECRET` in `docker-compose.yml`, restart.
+   Similar songs, artist radio, and artist "Popular" light up instantly. Until then,
+   autoplay falls back to same-artist / random library tracks.
+2. **Discover Weekly**: make a ListenBrainz account, put the token in Navidrome
+   (Settings → Scrobbling), tag the library with MusicBrainz Picard, set
+   `ND_PLUGINS_ENABLED: "true"` and install the
+   [listenbrainz-daily-playlist plugin](https://github.com/kgarner7/navidrome-listenbrainz-daily-playlist)
+   (`.ndp` into `/data/plugins`, needs Navidrome ≥ 0.63).
+   Daily Jams / Weekly Jams / Weekly Exploration playlists appear on Home under
+   "Made for you" automatically.
+3. **Sonic analysis** (optional, later): [AudioMuse-AI](https://github.com/NeptuneHub/AudioMuse-AI)
+   + its Navidrome plugin (`ND_AGENTS=audiomuseai`) answers the same endpoints from
+   actual audio analysis — no UI changes needed. Needs a Pi 5 with 8 GB RAM.
+
 ## Remote access
 
 Exposed via Tailscale Funnel:
