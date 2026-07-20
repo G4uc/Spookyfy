@@ -1107,11 +1107,11 @@ function modalHtml() {
     const newTabBody = `
       <input id="sf-modal-input" placeholder="Playlist name" onkeydown="if(event.key==='Enter')UI.confirmModal()" style="${inputStyle}" />
       <div style="display:flex;align-items:center;gap:10px;margin:2px 0 18px">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="${isPublic ? 'oklch(50% 0.02 320)' : '#fff'}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12c1-3 4-5 9-5s8 2 9 5"></path><circle cx="7" cy="14" r="3"></circle><circle cx="17" cy="14" r="3"></circle><line x1="10" y1="14" x2="14" y2="14"></line></svg>
-        <div onclick="UI.toggleModalPublic()" style="width:42px;height:24px;border-radius:12px;background:${isPublic ? 'oklch(60% 0.2 340)' : 'oklch(30% 0.03 320)'};position:relative;cursor:pointer;transition:background .15s;flex-shrink:0">
-          <div style="width:18px;height:18px;border-radius:50%;background:#fff;position:absolute;top:3px;left:${isPublic ? '21px' : '3px'};transition:left .15s"></div>
+        <svg id="sf-pub-icon-off" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="${isPublic ? 'oklch(50% 0.02 320)' : '#fff'}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12c1-3 4-5 9-5s8 2 9 5"></path><circle cx="7" cy="14" r="3"></circle><circle cx="17" cy="14" r="3"></circle><line x1="10" y1="14" x2="14" y2="14"></line></svg>
+        <div id="sf-pub-track" onclick="UI.toggleModalPublic()" style="width:42px;height:24px;border-radius:12px;background:${isPublic ? 'oklch(60% 0.2 340)' : 'oklch(30% 0.03 320)'};position:relative;cursor:pointer;transition:background .15s;flex-shrink:0">
+          <div id="sf-pub-thumb" style="width:18px;height:18px;border-radius:50%;background:#fff;position:absolute;top:3px;left:${isPublic ? '21px' : '3px'};transition:left .15s"></div>
         </div>
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="${isPublic ? '#fff' : 'oklch(50% 0.02 320)'}" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"></circle><line x1="3" y1="12" x2="21" y2="12"></line><path d="M12 3a14 14 0 0 1 0 18a14 14 0 0 1 0-18"></path></svg>
+        <svg id="sf-pub-icon-on" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="${isPublic ? '#fff' : 'oklch(50% 0.02 320)'}" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"></circle><line x1="3" y1="12" x2="21" y2="12"></line><path d="M12 3a14 14 0 0 1 0 18a14 14 0 0 1 0-18"></path></svg>
       </div>
       <div style="display:flex;justify-content:flex-end;gap:10px">
         <button onclick="UI.closeModal()" style="background:transparent;border:1px solid oklch(35% 0.03 320);color:#fff;padding:9px 18px;border-radius:18px;font-weight:700;font-size:13px;cursor:pointer">Cancel</button>
@@ -1689,7 +1689,22 @@ const UI = {
     render();
   },
   queueNewPlaylist: (i) => { S.menu = null; S.modal = { type: 'create', addSong: S.queue[i], public: false }; render(); const el = document.getElementById('sf-modal-input'); if (el) el.focus(); },
-  toggleModalPublic: () => { if (S.modal) S.modal.public = !S.modal.public; render(); },
+  toggleModalPublic: () => {
+    if (!S.modal) return;
+    S.modal.public = !S.modal.public;
+    const isPublic = S.modal.public;
+    // Update the toggle's DOM in place instead of a full render() — a
+    // render() rebuilds the modal's <input>, wiping out whatever name the
+    // user had already typed since it isn't tracked in S until submit.
+    const track = document.getElementById('sf-pub-track');
+    const thumb = document.getElementById('sf-pub-thumb');
+    const iconOff = document.getElementById('sf-pub-icon-off');
+    const iconOn = document.getElementById('sf-pub-icon-on');
+    if (track) track.style.background = isPublic ? 'oklch(60% 0.2 340)' : 'oklch(30% 0.03 320)';
+    if (thumb) thumb.style.left = isPublic ? '21px' : '3px';
+    if (iconOff) iconOff.setAttribute('stroke', isPublic ? 'oklch(50% 0.02 320)' : '#fff');
+    if (iconOn) iconOn.setAttribute('stroke', isPublic ? '#fff' : 'oklch(50% 0.02 320)');
+  },
   setModalTab: (tab) => { if (S.modal) S.modal.tab = tab; render(); },
   togglePublicPlaylistShown: (id) => {
     const shown = loadShownPublicIds();
