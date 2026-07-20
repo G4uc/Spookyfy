@@ -928,7 +928,11 @@ function songRowHtml(s, i, opts) {
 function songListHtml(songs, opts) {
   opts = opts || {};
   S.ctx = songs;
-  const wrap = opts.halfWidth ? 'display:flex;flex-direction:column;gap:2px;max-width:50%' : 'display:flex;flex-direction:column;gap:2px';
+  // min(50vw,100%): stays pinned to half the viewport (doesn't shift when a
+  // side panel's own push-over resizes this container) unless that panel
+  // actually eats enough space that half-the-viewport would run under it —
+  // only then does 100% (the now-narrower container) win and it shrinks to fit.
+  const wrap = opts.halfWidth ? 'display:flex;flex-direction:column;gap:2px;max-width:min(50vw,100%)' : 'display:flex;flex-direction:column;gap:2px';
   return `<div style="${wrap}">` + songs.map((s, i) => songRowHtml(s, i, opts)).join('') + `</div>`;
 }
 function shelfHtml(title, albums, cardW) {
