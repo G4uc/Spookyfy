@@ -4,13 +4,18 @@ Self-hosted Spotify alternative on a Raspberry Pi 5: Navidrome backend + a
 custom purple web frontend, fronted by nginx, exposed via Tailscale Funnel.
 
 ## Layout
-- `docker-compose.yml` — Navidrome (port 4533) + nginx `spookyfi-ui` (port 4534)
+- `docker-compose.yml` — Navidrome (port 4533) + `spotify-proxy` (internal,
+  port 8001) + nginx `spookyfi-ui` (port 4534)
 - `webui/index.html` — the Spookyfi single-page app (all UI + logic, no build step)
 - `nginx/spookyfi.conf` — serves the frontend at `/ui/`, proxies `/rest`, `/auth`,
-  `/app`, `/ext/itunes`, `/ext/deezer` to the right place
+  `/app`, `/ext/spotify`, `/ext/deezer` to the right place
+- `spotify-proxy/server.py` — stdlib-only Spotify Client Credentials proxy (see
+  README "Web search"). Committed (no secrets in it); reads
+  `SPOTIFY_CLIENT_ID`/`SPOTIFY_CLIENT_SECRET` from the environment.
 - `navidrome/data/` — runtime DB/cache, git-ignored
-- `.env` — git-ignored, holds `LASTFM_APIKEY`/`LASTFM_SECRET` (see below). Never
-  commit this file or paste real keys into a place that gets committed.
+- `.env` — git-ignored, holds `LASTFM_APIKEY`/`LASTFM_SECRET` and
+  `SPOTIFY_CLIENT_ID`/`SPOTIFY_CLIENT_SECRET` (see below). Never commit this
+  file or paste real keys into a place that gets committed.
 - `navidrome-win/` — git-ignored local Windows dev setup (see below)
 
 ## What's implemented (webui/index.html)
@@ -46,6 +51,18 @@ the right endpoints and just does something better once these exist:
 - **AudioMuse-AI** (later, bigger lift) — sonic-analysis alternative to
   Last.fm, same endpoints (`ND_AGENTS=audiomuseai`), zero frontend changes.
 
+## Spotify integration gotcha
+Spotify's Developer Mode (since Feb 2026) caps `limit` at **10** for the
+search endpoint on new apps, and no longer returns related-artists,
+top-tracks, genres, or popularity for new apps — confirmed empirically
+against the real API, not just from their docs. `webSearch()` and the artist
+enrichment fetch in `webui/index.html` already respect this. If you ever see
+Spotify results silently vanish from search, check the `limit` param first —
+Spotify returns a plain 400 `"Invalid limit"`, and both `spotify-proxy` and
+`navidrome-win/mock_server.py` forward that status/body through rather than
+swallowing it into a generic 502, so it should show up in the browser
+Network tab.
+
 ## Working notes (Pi)
 - `webui/` is live-mounted into nginx, so editing `webui/index.html` needs **no
   restart** — just reload the browser. Only `docker compose` changes or
@@ -53,7 +70,7 @@ the right endpoints and just does something better once these exist:
 - `docker` commands need `sudo` here, and the passwordless window expires — if a
   restart is required, ask the user to run it.
 - The frontend talks to Navidrome's Subsonic API (`/rest/...`); external catalog
-  search proxies through `/ext/itunes` and `/ext/deezer`.
+  search proxies through `/ext/spotify` and `/ext/deezer`.
 
 ## Local Windows dev setup (`navidrome-win/`, git-ignored)
 For testing without the Pi:
@@ -63,13 +80,26 @@ For testing without the Pi:
   `.env` if testing recommendations. Listens on 4533.
 - `spookyfi_proxy.py` — minimal Python stand-in for `nginx/spookyfi.conf`:
   serves `webui/index.html` at `/` and proxies `/rest`, `/auth`, `/app`,
-  `/ext/itunes`, `/ext/deezer` to Navidrome. Listens on 4534 (matches the Pi's
-  port numbering).
+  `/ext/spotify`, `/ext/deezer` to Navidrome/spotify-proxy. Listens on 4534
+  (matches the Pi's port numbering).
 - `mock_server.py` — a fully fake backend (no real Navidrome needed) with an
   in-memory library, playlists, radios, similar-songs, and lyrics fixtures —
   useful for fast UI iteration and browser-based testing. Login `test`/`test`.
-  Listens on 4599. This is the one to reach for when verifying a UI change
-  end-to-end before touching the real stack.
+  Listens on 4599, and also proxies `/ext/spotify`/`/ext/deezer` (to a locally
+  running `spotify-proxy/server.py` on 8001 + the real Deezer API) so web
+  search is testable end-to-end without Docker. This is the one to reach for
+  when verifying a UI change before touching the real stack.
+- Run `spotify-proxy/server.py` locally the same way it runs in Docker — just
+  `SPOTIFY_CLIENT_ID=... SPOTIFY_CLIENT_SECRET=... PORT=8001 python server.py`
+  (env vars, not committed anywhere). It's a real client to api.spotify.com,
+  so this hits the actual Spotify API even in local testing.
+- Gotcha specific to this local setup: `python foo.py` run through the Bash
+  tool's `run_in_background` buffers stdout, so `print()` debugging may not
+  show up in the task output until the buffer fills or the process exits —
+  use `python -u foo.py` when you need to see prints live. And always confirm
+  which PID actually owns a port (`Get-NetTCPConnection -State Listen`) before
+  trusting that a restart took effect — killing the wrong PID leaves a stale
+  process quietly serving requests on that port.
 
 ## ALWAYS: push a changelog to git after changes
 After completing any change to this project, commit and push to

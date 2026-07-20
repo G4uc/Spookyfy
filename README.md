@@ -7,9 +7,10 @@ Self-hosted Spotify alternative running on a Raspberry Pi 5, built on top of
 
 | Piece | What it does |
 |---|---|
-| `docker-compose.yml` | Runs Navidrome (music server) + nginx (Spookyfi frontend) |
-| `webui/index.html` | The Spookyfi single-page app — custom purple/glass UI talking to Navidrome's Subsonic API (home shelves, album & artist pages with bio/"fans also like", global search, playlists, liked songs, in-app radio station management, favourites, queue + lyrics panels, media-key/lock-screen integration, streaming, scrobbling) |
-| `nginx/spookyfi.conf` | Serves the frontend at `/ui/` and proxies everything else to Navidrome |
+| `docker-compose.yml` | Runs Navidrome (music server) + a Spotify proxy + nginx (Spookyfi frontend) |
+| `webui/index.html` | The Spookyfi single-page app — custom purple/glass UI talking to Navidrome's Subsonic API (home shelves, album & artist pages with bio/"fans also like", global search across your library + Spotify + Deezer, playlists, liked songs, in-app radio station management, favourites, queue + lyrics panels, media-key/lock-screen integration, streaming, scrobbling) |
+| `nginx/spookyfi.conf` | Serves the frontend at `/ui/`, proxies `/ext/spotify` and `/ext/deezer`, and sends everything else to Navidrome |
+| `spotify-proxy/` | Tiny stdlib-only Python service: gets a Spotify Client Credentials token and forwards catalog requests (search, artists, albums) with it attached — no user login, no access to any Spotify account |
 
 ## Setup
 
@@ -52,6 +53,31 @@ radio, and a "Made for you" home shelf. They get smarter in three steps:
    Plugins page. The UI's lyrics panel (mic icon in the player bar) shows synced,
    line-by-line lyrics when available, plain text otherwise, or a friendly empty
    state if nothing was found for that track.
+
+## Web search (Spotify + Deezer)
+
+The search page's "From the web" section queries Spotify (for relevance and
+artwork — iTunes used to return junk like movies for generic queries) and
+Deezer (for playable 30-second previews, since Spotify's API gives none to
+new apps). Matching tracks get merged so a Spotify hit shows Deezer's preview
+when one exists; the rest just link out to Spotify/YouTube. Artist pages also
+pull a better photo from Spotify when available.
+
+Needs a free Spotify app: create one at https://developer.spotify.com/dashboard
+(Client Credentials flow — no redirect URI, no user login, no access to
+anyone's account or playlists), then add to the git-ignored `.env`:
+```
+SPOTIFY_CLIENT_ID=your-id
+SPOTIFY_CLIENT_SECRET=your-secret
+```
+and `docker compose up -d`. Without it, web search silently falls back to
+Deezer-only results.
+
+Spotify's Developer Mode (as of Feb 2026) caps `limit` at 10 per search
+request and no longer returns related-artists, top-tracks-by-artist,
+genres, or popularity for new apps — the frontend already works within
+those limits, just don't raise the `limit` param past 10 if you touch
+`webSearch()` in `webui/index.html`, or Spotify returns a 400.
 
 ## Radio stations
 

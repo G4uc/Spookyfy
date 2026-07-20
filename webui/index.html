@@ -191,19 +191,23 @@ async function loadView() {
       const r = await sub('getArtists');
       S.items = ((r.artists && r.artists.index) || []).flatMap(ix => ix.artist || []);
     } else if (v.kind === 'artist') {
-      const [r, info] = await Promise.all([
+      const [r, info, sp] = await Promise.all([
         sub('getArtist', { id: v.artist.id }),
         sub('getArtistInfo2', { id: v.artist.id, count: 12 }).catch(() => null),
+        fetch('/ext/spotify/search?' + new URLSearchParams({ q: v.artist.name, type: 'artist', limit: 1 })).then(r => r.ok ? r.json() : null).catch(() => null),
       ]);
       let top = [];
       try { const t = await sub('getTopSongs', { artist: v.artist.name, count: 5 }); top = (t.topSongs && t.topSongs.song) || []; } catch (e) {}
       const infoData = (info && info.artistInfo2) || null;
+      const spData = (sp && sp.artists && sp.artists.items && sp.artists.items[0]) || null;
+      const spImg = spData && spData.images && spData.images[0] && spData.images[0].url;
       S.artistDetail = {
         artist: { ...v.artist, ...(r.artist || {}) },
         albums: (r.artist && r.artist.album) || [],
         topSongs: top,
         bio: infoData && infoData.biography ? infoData.biography.replace(/<[^>]+>/g, '').trim() : '',
-        image: (infoData && (infoData.largeImageUrl || infoData.mediumImageUrl)) || '',
+        image: spImg || (infoData && (infoData.largeImageUrl || infoData.mediumImageUrl)) || '',
+        genres: (spData && spData.genres) || [],
         similar: (infoData && infoData.similarArtist) || [],
       };
     } else if (v.kind === 'liked') {
@@ -472,8 +476,8 @@ async function webSearch() {
   const q = S.q.trim();
   if (!q) return;
   S.webLoading = true; render(); refocusSearch();
-  const [it, dz, lib] = await Promise.all([
-    fetch('/ext/itunes/search?' + new URLSearchParams({ term: q, entity: 'song', media: 'music', limit: 20 })).then(r => r.json()).catch(() => null),
+  const [sp, dz, lib] = await Promise.all([
+    fetch('/ext/spotify/search?' + new URLSearchParams({ q, type: 'track', limit: 10 })).then(r => r.ok ? r.json() : null).catch(() => null),
     fetch('/ext/deezer/search?' + new URLSearchParams({ q, limit: 20 })).then(r => r.json()).catch(() => null),
     sub('search3', { query: q, artistCount: 0, albumCount: 0, songCount: 100 }).catch(() => null),
   ]);
@@ -482,19 +486,32 @@ async function webSearch() {
   const norm = (t) => (t || '').toLowerCase().replace(/\(.*?\)|\[.*?\]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
   const findLocal = (title, artist) => libSongs.find(ls => norm(ls.title) === norm(title)
     && (norm(ls.artist).includes(norm(artist)) || norm(artist).includes(norm(ls.artist))));
+
+  // Spotify has much better search relevance and artwork, but its API gives no
+  // playable preview audio for new apps — so previews are backfilled from Deezer
+  // by matching title+artist. Deezer hits Spotify didn't find are kept as-is.
+  const dzByKey = new Map();
+  ((dz && dz.data) || []).forEach(x => dzByKey.set(norm(x.title) + '|' + norm(x.artist && x.artist.name), x));
   const res = [];
-  ((dz && dz.data) || []).forEach(x => res.push({
+  ((sp && sp.tracks && sp.tracks.items) || []).forEach(x => {
+    const artistName = x.artists && x.artists[0] && x.artists[0].name;
+    const key = norm(x.name) + '|' + norm(artistName);
+    const dzMatch = dzByKey.get(key);
+    if (dzMatch) dzByKey.delete(key);
+    res.push({
+      src: 'Spotify', title: x.name, artist: artistName, album: x.album && x.album.name,
+      art: x.album && x.album.images && x.album.images[0] && x.album.images[0].url,
+      preview: dzMatch ? dzMatch.preview : null,
+      link: x.external_urls && x.external_urls.spotify, dur: Math.round((x.duration_ms || 0) / 1000),
+    });
+  });
+  dzByKey.forEach(x => res.push({
     src: 'Deezer', title: x.title, artist: x.artist && x.artist.name, album: x.album && x.album.title,
     art: x.album && x.album.cover_medium, preview: x.preview, link: x.link, dur: x.duration,
   }));
-  ((it && it.results) || []).forEach(x => res.push({
-    src: 'iTunes', title: x.trackName, artist: x.artistName, album: x.collectionName,
-    art: (x.artworkUrl100 || '').replace('100x100', '300x300'), preview: x.previewUrl, link: x.trackViewUrl,
-    dur: Math.round((x.trackTimeMillis || 0) / 1000),
-  }));
   const seen = new Set();
   S.webRes = res.filter(r => {
-    if (!r.title || !r.preview) return false;
+    if (!r.title) return false;
     const k = (r.title + '|' + (r.artist || '')).toLowerCase();
     if (seen.has(k)) return false; seen.add(k); return true;
   });
@@ -807,12 +824,12 @@ function menuHtml() {
   } else if (m.kind === 'websong') {
     const s = (S.webRes || [])[m.i];
     if (!s) return '';
-    items += `<div class="ctxrow" onclick="UI.playWebAt(${m.i})">Play preview</div>`;
+    if (s.preview) items += `<div class="ctxrow" onclick="UI.playWebAt(${m.i})">Play preview</div>`;
     if (s.localSong) items += `<div class="ctxrow" style="color:oklch(72% 0.17 160)" onclick="UI.menuPlayWebLocal(${m.i})">Play full track (on your server)</div>`;
     items += `<div class="ctxrow" onclick="UI.shareWeb(${m.i})">Share link</div>`;
-    items += `<div class="ctxrow" onclick="UI.downloadWeb(${m.i})"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-3px;margin-right:9px"><path d="M12 3v12"></path><polyline points="7 11 12 16 17 11"></polyline><line x1="5" y1="20" x2="19" y2="20"></line></svg>Download preview</div>`;
+    if (s.preview) items += `<div class="ctxrow" onclick="UI.downloadWeb(${m.i})"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-3px;margin-right:9px"><path d="M12 3v12"></path><polyline points="7 11 12 16 17 11"></polyline><line x1="5" y1="20" x2="19" y2="20"></line></svg>Download preview</div>`;
     items += `<a class="ctxrow" style="display:block;color:inherit;text-decoration:none" href="https://www.youtube.com/results?search_query=${encodeURIComponent((s.artist || '') + ' ' + s.title)}" target="_blank" rel="noopener" onclick="UI.closeMenu()">Open on YouTube</a>`;
-    items += `<a class="ctxrow" style="display:block;color:inherit;text-decoration:none" href="https://open.spotify.com/search/${encodeURIComponent((s.artist || '') + ' ' + s.title)}" target="_blank" rel="noopener" onclick="UI.closeMenu()">Open on Spotify</a>`;
+    items += `<a class="ctxrow" style="display:block;color:inherit;text-decoration:none" href="${esc((s.src === 'Spotify' && s.link) ? s.link : 'https://open.spotify.com/search/' + encodeURIComponent((s.artist || '') + ' ' + s.title))}" target="_blank" rel="noopener" onclick="UI.closeMenu()">Open on Spotify</a>`;
   } else if (m.kind === 'playlist') {
     items += `<div class="ctxrow" onclick="UI.openRenamePlaylist()">Rename</div>`;
     items += `<div class="ctxrow" style="color:oklch(72% 0.14 20)" onclick="UI.openDeletePlaylist()">Delete playlist</div>`;
@@ -964,6 +981,7 @@ function renderView(phone) {
           <div style="font-size:11.5px;font-weight:700;letter-spacing:1px;color:oklch(70% 0.02 320);text-transform:uppercase">Artist</div>
           <div style="font-size:${phone ? '28px' : '42px'};font-weight:800;color:#fff;line-height:1.1;margin-top:6px">${esc(ar.name)}</div>
           <div style="font-size:13.5px;color:oklch(75% 0.02 320);margin-top:8px">${ad.albums.length} album${ad.albums.length === 1 ? '' : 's'}</div>
+          ${ad.genres && ad.genres.length ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">${ad.genres.slice(0, 5).map(g => `<span class="chip" style="cursor:default">${esc(g)}</span>`).join('')}</div>` : ''}
         </div>
       </div>
       <div style="display:flex;align-items:center;gap:14px;margin:14px 0 6px">
@@ -1060,14 +1078,16 @@ function renderView(phone) {
 
 function webListHtml(pairs) {
   const curWebKey = (S.queue[S.qi] || {}).webKey;
-  return `<div style="display:flex;flex-direction:column;gap:2px">` + pairs.map(({ s, i }) => `
-        <div class="songrow ${curWebKey === s.preview ? 'playing' : ''}" onclick="UI.playWebAt(${i})">
+  return `<div style="display:flex;flex-direction:column;gap:2px">` + pairs.map(({ s, i }) => {
+    const spotifyHref = (s.src === 'Spotify' && s.link) ? s.link : 'https://open.spotify.com/search/' + encodeURIComponent((s.artist || '') + ' ' + s.title);
+    return `
+        <div class="songrow ${curWebKey === s.preview ? 'playing' : ''}" style="${s.preview ? '' : 'cursor:default'}" onclick="${s.preview ? `UI.playWebAt(${i})` : ''}">
           <div style="width:40px;height:40px;border-radius:6px;background:oklch(20% 0.05 330);flex-shrink:0;overflow:hidden">
             ${s.art ? `<img src="${esc(s.art)}" loading="lazy" style="width:100%;height:100%;object-fit:cover" onerror="this.remove()">` : ''}
           </div>
           <div style="flex:1;min-width:0">
             <div style="font-size:14px;font-weight:600;color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(s.title)}</div>
-            <div style="font-size:12.5px;color:oklch(65% 0.02 320);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(s.artist || '')}${s.album ? ' · ' + esc(s.album) : ''} · <span style="color:oklch(55% 0.06 330)">${s.src}</span></div>
+            <div style="font-size:12.5px;color:oklch(65% 0.02 320);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(s.artist || '')}${s.album ? ' · ' + esc(s.album) : ''} · <span style="color:oklch(55% 0.06 330)">${s.src}</span>${s.preview ? '' : ' · <span style="color:oklch(55% 0.02 320)">no preview</span>'}</div>
           </div>
           <div style="font-size:12.5px;color:oklch(60% 0.02 320);flex-shrink:0;display:${isPhone() ? 'none' : 'block'}">${fmt(s.dur)}</div>
           ${s.localSong ? `<span title="Already on your server — play the full track" onclick="event.stopPropagation();UI.playWebLocal(${i})" style="display:flex;flex-shrink:0;padding:4px;cursor:pointer;color:oklch(72% 0.17 160)">
@@ -1076,14 +1096,15 @@ function webListHtml(pairs) {
           <a href="https://www.youtube.com/results?search_query=${encodeURIComponent((s.artist || '') + ' ' + s.title)}" target="_blank" rel="noopener" title="Find on YouTube" onclick="event.stopPropagation()" style="display:flex;flex-shrink:0;padding:4px;color:oklch(70% 0.1 20)">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M23 7.5s-.2-1.6-.9-2.3c-.9-.9-1.9-.9-2.3-1C16.6 4 12 4 12 4s-4.6 0-7.8.2c-.4.1-1.4.1-2.3 1-.7.7-.9 2.3-.9 2.3S1 9.4 1 11.3v1.4c0 1.9.2 3.8.2 3.8s.2 1.6.9 2.3c.9.9 2 .9 2.5 1 1.8.2 7.4.2 7.4.2s4.6 0 7.8-.2c.4-.1 1.4-.1 2.3-1 .7-.7.9-2.3.9-2.3s.2-1.9.2-3.8v-1.4c0-1.9-.2-3.8-.2-3.8zM9.8 15.3V8.7l6.2 3.3-6.2 3.3z"></path></svg>
           </a>
-          <a href="https://open.spotify.com/search/${encodeURIComponent((s.artist || '') + ' ' + s.title)}" target="_blank" rel="noopener" title="Find on Spotify" onclick="event.stopPropagation()" style="display:flex;flex-shrink:0;padding:4px;color:oklch(70% 0.15 150)">
+          <a href="${esc(spotifyHref)}" target="_blank" rel="noopener" title="Find on Spotify" onclick="event.stopPropagation()" style="display:flex;flex-shrink:0;padding:4px;color:oklch(70% 0.15 150)">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 1a11 11 0 1 0 0 22 11 11 0 0 0 0-22zm5 15.9c-.2.3-.6.4-.9.2-2.5-1.5-5.7-1.9-9.4-1-.4.1-.7-.1-.8-.5-.1-.4.1-.7.5-.8 4.1-.9 7.6-.5 10.4 1.2.3.2.4.6.2.9zm1.3-3c-.2.4-.7.5-1.1.3-2.9-1.8-7.3-2.3-10.7-1.2-.4.1-.9-.1-1-.5-.1-.4.1-.9.5-1 3.9-1.2 8.8-.6 12.1 1.4.4.2.5.7.2 1zm.1-3.1C15 8.8 9.3 8.6 6 9.6c-.5.2-1-.1-1.2-.6-.2-.5.1-1 .6-1.2 3.8-1.1 10.1-.9 14 1.4.5.3.6.9.3 1.4-.2.4-.9.6-1.3.3z"></path></svg>
           </a>
           <button class="iconbtn" style="padding:4px;flex-shrink:0" aria-label="More" onclick="UI.webMenu(${i}, event)">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.7"></circle><circle cx="12" cy="12" r="1.7"></circle><circle cx="19" cy="12" r="1.7"></circle></svg>
           </button>
-        </div>`).join('') + `</div>
-        <div style="color:oklch(50% 0.02 320);font-size:12px;padding:14px 4px">Web rows play a 30-second preview — full tracks open in YouTube / Spotify.</div>`;
+        </div>`;
+  }).join('') + `</div>
+        <div style="color:oklch(50% 0.02 320);font-size:12px;padding:14px 4px">Web rows play a 30-second preview when one's available — full tracks open in YouTube / Spotify.</div>`;
 }
 
 function volIcon() {

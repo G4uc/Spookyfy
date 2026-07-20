@@ -26,6 +26,22 @@ services:
       - ./navidrome/data:/data
       - /mnt/media/music:/music:ro
 
+  spotify-proxy:
+    image: python:3.12-alpine
+    container_name: spotify-proxy
+    restart: unless-stopped
+    environment:
+      # Client Credentials only — no user login, no access to any Spotify
+      # account. From a git-ignored .env file next to this compose file:
+      #   SPOTIFY_CLIENT_ID=...
+      #   SPOTIFY_CLIENT_SECRET=...
+      SPOTIFY_CLIENT_ID: ${SPOTIFY_CLIENT_ID:-}
+      SPOTIFY_CLIENT_SECRET: ${SPOTIFY_CLIENT_SECRET:-}
+    volumes:
+      - ./spotify-proxy:/app:ro
+    working_dir: /app
+    command: ["python", "server.py"]
+
   spookyfi-ui:
     image: nginx:alpine
     container_name: spookyfi-ui
@@ -37,3 +53,4 @@ services:
       - ./webui:/usr/share/nginx/spookyfi:ro
     depends_on:
       - navidrome
+      - spotify-proxy
