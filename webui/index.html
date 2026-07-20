@@ -69,6 +69,7 @@ const S = {
   autoplay: true,
   muted: false, volume: 65, progress: 0, elapsed: 0, duration: 0,
   favSongIds: new Set(), favAlbumIds: new Set(), scrobbled: false,
+  ytResolving: null,
 };
 const NAV_MAIN = [
   { id:'home', label:'Home' },
@@ -1387,7 +1388,14 @@ const UI = {
   },
   addQueue: (i) => {
     const s = S.ctx[i]; S.menu = null;
-    if (s) { if (!S.queue.length) { playQueue([s], 0); return; } S.queue.push(s); }
+    if (s) {
+      if (!S.queue.length) { playQueue([s], 0); return; }
+      // Manually-queued songs go ahead of anything autoplay added on its own,
+      // so a user pick never gets buried behind a pile of autoplay filler.
+      let idx = S.queue.findIndex((x, qi) => qi > S.qi && x.viaAutoplay);
+      if (idx === -1) idx = S.queue.length;
+      S.queue.splice(idx, 0, s);
+    }
     render();
   },
   menuGoAlbum: (id) => { S.menu = null; UI.openAlbum(id); },
