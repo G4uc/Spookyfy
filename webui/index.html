@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Spookyfi</title>
+<link id="sf-favicon" rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='15' fill='%23b13bd6'/%3E%3Ccircle cx='16' cy='16' r='8.5' fill='%23241033'/%3E%3C/svg%3E">
 <style>
   body { margin: 0; background: oklch(8% 0.02 320); }
   * { box-sizing: border-box; font-family: -apple-system, 'Helvetica Neue', Helvetica, Arial, sans-serif; }
@@ -52,11 +53,12 @@
 const S = {
   auth: null, // {u, st, sl}
   view: { kind: 'home', nav: 'home' },
+  history: [],
   items: [], playlists: [], genres: [],
   home: null,          // {recent, newest, starred}
   detail: null,        // album page: {info, songs}
   artistDetail: null,  // artist page: {artist, topSongs, albums}
-  searchRes: null, searchReturn: null,
+  searchRes: null, searchReturn: null, searchSrc: 'lib', webRes: null, webLoading: false,
   q: '', activeGenres: [],
   accountOpen: false, albumsExpanded: true, playlistsExpanded: true,
   sidebarOpen: false, sidebarCollapsed: false, queueOpen: false,
@@ -108,6 +110,30 @@ async function sub(method, params = {}) {
 }
 const coverUrl = (id, size) => subUrl('getCoverArt', { id, size });
 const streamUrl = (id) => subUrl('stream', { id });
+const downloadUrl = (id) => subUrl('download', { id });
+
+let toastTimer = null;
+function toast(msg) {
+  let el = document.getElementById('sf-toast');
+  if (!el) { el = document.createElement('div'); el.id = 'sf-toast'; document.body.appendChild(el); }
+  el.textContent = msg;
+  el.style.cssText = 'position:fixed;left:50%;bottom:104px;transform:translateX(-50%);z-index:200;background:oklch(20% 0.06 330);border:1px solid oklch(38% 0.08 335);color:#fff;font-size:13.5px;padding:11px 18px;border-radius:22px;box-shadow:0 10px 30px rgba(0,0,0,.5);opacity:1;transition:opacity .3s';
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.style.opacity = '0'; }, 2600);
+}
+async function copyText(text, okMsg) {
+  try { await navigator.clipboard.writeText(text); toast(okMsg || 'Copied link'); }
+  catch (e) {
+    const ta = document.createElement('textarea'); ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy'); toast(okMsg || 'Copied link'); } catch (e2) { toast('Copy failed'); }
+    ta.remove();
+  }
+}
+function triggerDownload(url, name) {
+  const a = document.createElement('a'); a.href = url; if (name) a.download = name; a.target = '_blank';
+  document.body.appendChild(a); a.click(); a.remove();
+}
 
 /* ================= auth ================= */
 function loadAuth() { try { S.auth = JSON.parse(localStorage.getItem('sf-auth')); } catch (e) { S.auth = null; } }
@@ -117,6 +143,8 @@ async function login(user, pass) {
   const j = await r.json();
   S.auth = { u: user, st: j.subsonicToken, sl: j.subsonicSalt };
   localStorage.setItem('sf-auth', JSON.stringify(S.auth));
+  loadPrefs();
+  loadHistory();
 }
 function logout() { localStorage.removeItem('sf-auth'); S.auth = null; render(); }
 
@@ -186,6 +214,30 @@ function go(view) {
   render(); loadView();
 }
 
+/* ================= per-user prefs ================= */
+function loadPrefs() {
+  if (!S.auth) return;
+  try {
+    const p = JSON.parse(localStorage.getItem('sf-prefs-' + S.auth.u));
+    if (p) { if (typeof p.volume === 'number') S.volume = p.volume; S.muted = !!p.muted; }
+  } catch (e) {}
+  audio.volume = S.volume / 100; audio.muted = S.muted;
+}
+function savePrefs() {
+  if (S.auth) localStorage.setItem('sf-prefs-' + S.auth.u, JSON.stringify({ volume: S.volume, muted: S.muted }));
+}
+function loadHistory() {
+  if (!S.auth) { S.history = []; return; }
+  try { S.history = JSON.parse(localStorage.getItem('sf-history-' + S.auth.u)) || []; } catch (e) { S.history = []; }
+}
+function pushHistory(song) {
+  if (!S.auth || !song || !song.id) return; // only real library tracks (not web previews)
+  S.history = (S.history || []).filter(s => s.id !== song.id);
+  S.history.unshift({ id: song.id, title: song.title, artist: song.artist, album: song.album, albumId: song.albumId, artistId: song.artistId, coverArt: song.coverArt, duration: song.duration });
+  if (S.history.length > 20) S.history.length = 20;
+  localStorage.setItem('sf-history-' + S.auth.u, JSON.stringify(S.history));
+}
+
 /* ================= player ================= */
 const audio = new Audio();
 audio.volume = S.volume / 100;
@@ -226,6 +278,7 @@ function startCurrent() {
   audio.src = cur.streamOverride || streamUrl(cur.id);
   audio.play().catch(e => console.warn(e));
   setMediaSession(cur);
+  pushHistory(cur);
   render();
 }
 function setMediaSession(cur) {
@@ -234,7 +287,7 @@ function setMediaSession(cur) {
   try {
     navigator.mediaSession.metadata = new MediaMetadata({
       title: cur.title || cur.name || '', artist: cur.artist || '', album: cur.album || '',
-      artwork: cur.coverArt ? [{ src: new URL(coverUrl(cur.coverArt, 300), location.origin).href, sizes: '300x300' }] : [],
+      artwork: cur.coverOverride ? [{ src: cur.coverOverride, sizes: '300x300' }] : cur.coverArt ? [{ src: new URL(coverUrl(cur.coverArt, 300), location.origin).href, sizes: '300x300' }] : [],
     });
     navigator.mediaSession.setActionHandler('play', () => audio.play());
     navigator.mediaSession.setActionHandler('pause', () => audio.pause());
@@ -297,10 +350,45 @@ let searchTimer = null;
 async function doSearch() {
   const q = S.q.trim();
   if (!q) return;
+  if (S.searchSrc === 'web') return webSearch();
   try {
     const r = await sub('search3', { query: q, artistCount: 8, albumCount: 12, songCount: 25 });
     S.searchRes = r.searchResult3 || {};
   } catch (e) { S.searchRes = {}; }
+  render(); refocusSearch();
+}
+async function webSearch() {
+  const q = S.q.trim();
+  if (!q) return;
+  S.webLoading = true; render(); refocusSearch();
+  const [it, dz, lib] = await Promise.all([
+    fetch('/ext/itunes/search?' + new URLSearchParams({ term: q, entity: 'song', media: 'music', limit: 20 })).then(r => r.json()).catch(() => null),
+    fetch('/ext/deezer/search?' + new URLSearchParams({ q, limit: 20 })).then(r => r.json()).catch(() => null),
+    sub('search3', { query: q, artistCount: 0, albumCount: 0, songCount: 100 }).catch(() => null),
+  ]);
+  if (S.q.trim() !== q) return; // stale response
+  const libSongs = (lib && lib.searchResult3 && lib.searchResult3.song) || [];
+  const norm = (t) => (t || '').toLowerCase().replace(/\(.*?\)|\[.*?\]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+  const findLocal = (title, artist) => libSongs.find(ls => norm(ls.title) === norm(title)
+    && (norm(ls.artist).includes(norm(artist)) || norm(artist).includes(norm(ls.artist))));
+  const res = [];
+  ((dz && dz.data) || []).forEach(x => res.push({
+    src: 'Deezer', title: x.title, artist: x.artist && x.artist.name, album: x.album && x.album.title,
+    art: x.album && x.album.cover_medium, preview: x.preview, link: x.link, dur: x.duration,
+  }));
+  ((it && it.results) || []).forEach(x => res.push({
+    src: 'iTunes', title: x.trackName, artist: x.artistName, album: x.collectionName,
+    art: (x.artworkUrl100 || '').replace('100x100', '300x300'), preview: x.previewUrl, link: x.trackViewUrl,
+    dur: Math.round((x.trackTimeMillis || 0) / 1000),
+  }));
+  const seen = new Set();
+  S.webRes = res.filter(r => {
+    if (!r.title || !r.preview) return false;
+    const k = (r.title + '|' + (r.artist || '')).toLowerCase();
+    if (seen.has(k)) return false; seen.add(k); return true;
+  });
+  S.webRes.forEach(r => { r.localSong = findLocal(r.title, r.artist) || null; });
+  S.webLoading = false;
   render(); refocusSearch();
 }
 function refocusSearch() {
@@ -364,7 +452,7 @@ function render() {
         <div id="sf-eye" style="width:26px;height:26px;border-radius:50%;background:oklch(60% 0.2 340);position:relative;overflow:hidden;flex-shrink:0">
           <div id="sf-pupil" style="position:absolute;width:15px;height:15px;border-radius:50%;background:oklch(14% 0.04 330);top:5.5px;left:5.5px;transition:transform .12s ease-out"></div>
         </div>
-        <div style="font-size:17px;font-weight:700;letter-spacing:0.5px;color:#fff;display:${vw() < 420 ? 'none' : 'block'}">Spookyfi</div>
+        <div onclick="UI.nav('home')" style="font-size:17px;font-weight:700;letter-spacing:0.5px;color:#fff;cursor:pointer;display:${vw() < 420 ? 'none' : 'block'}">Spookyfi</div>
       </div>
       <div style="display:flex;align-items:center;gap:14px;position:relative">
         <div style="width:30px;height:30px;border-radius:50%;background:oklch(50% 0.2 335);display:flex;align-items:center;justify-content:center;cursor:pointer" onclick="UI.toggleAccount()">
@@ -524,6 +612,21 @@ function shelfHtml(title, albums, cardW) {
   if (!albums.length) return '';
   return `<div class="sectitle">${title}</div><div class="shelf">${albums.map(a => cardHtml(a, cardW)).join('')}</div>`;
 }
+function playlistCardHtml(pl, w) {
+  return `
+    <div class="card" style="width:${w}" onclick='UI.openPlaylist(${jsArg({ id: pl.id, name: pl.name })})'>
+      <div style="width:100%;aspect-ratio:1;position:relative;background:oklch(14% 0.03 325)">
+        <img src="${coverUrl(pl.coverArt || pl.id, 300)}" loading="lazy" style="width:100%;height:100%;object-fit:cover;display:block" onerror="this.style.display='none'">
+        <div class="hoverplay" onclick='UI.playPlaylistById(${jsArg(pl.id)}, event)'>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="#fff" style="margin-left:2px"><polygon points="5 3 21 12 5 21 5 3"></polygon></svg>
+        </div>
+      </div>
+      <div style="padding:12px 14px 14px">
+        <div style="font-weight:700;font-size:14px;color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(pl.name)}</div>
+        <div style="font-size:13px;color:oklch(68% 0.02 320);margin-top:3px">${pl.songCount || 0} songs</div>
+      </div>
+    </div>`;
+}
 function menuHtml() {
   const m = S.menu;
   const W = 240;
@@ -533,15 +636,30 @@ function menuHtml() {
   if (m.kind === 'song') {
     const s = S.ctx[m.i];
     if (!s) return '';
+    const liked = S.favSongIds.has(s.id);
+    items += `<div class="ctxrow" onclick="UI.menuFavSong(${m.i})">${liked
+      ? '<svg width="16" height="16" viewBox="0 0 24 24" fill="oklch(62% 0.2 340)" stroke="oklch(62% 0.2 340)" stroke-width="1.6" style="vertical-align:-3px;margin-right:9px"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.6l-1-1a5.5 5.5 0 0 0-7.8 7.8l1 1L12 21l7.8-7.6 1-1a5.5 5.5 0 0 0 0-7.8z"></path></svg>Remove from favourites'
+      : '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" style="vertical-align:-3px;margin-right:9px"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.6l-1-1a5.5 5.5 0 0 0-7.8 7.8l1 1L12 21l7.8-7.6 1-1a5.5 5.5 0 0 0 0-7.8z"></path></svg>Add to favourites'}</div>`;
     items += `<div class="ctxrow" onclick="UI.playNext(${m.i})">Play next</div>`;
     items += `<div class="ctxrow" onclick="UI.addQueue(${m.i})">Add to queue</div>`;
     if (s.albumId) items += `<div class="ctxrow" onclick='UI.menuGoAlbum(${jsArg(s.albumId)})'>Go to album</div>`;
     if (s.artistId) items += `<div class="ctxrow" onclick='UI.menuGoArtist(${jsArg({ id: s.artistId, name: s.artist })})'>Go to artist</div>`;
+    items += `<div class="ctxrow" onclick="UI.shareSong(${m.i})">Share link</div>`;
+    items += `<div class="ctxrow" onclick="UI.downloadSong(${m.i})"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-3px;margin-right:9px"><path d="M12 3v12"></path><polyline points="7 11 12 16 17 11"></polyline><line x1="5" y1="20" x2="19" y2="20"></line></svg>Download</div>`;
     if (S.view.kind === 'playlist') items += `<div class="ctxrow" style="color:oklch(72% 0.14 20)" onclick="UI.removeFromPlaylist(${m.i})">Remove from this playlist</div>`;
     items += `<div style="height:1px;background:oklch(30% 0.04 330);margin:6px 4px"></div>
       <div style="padding:7px 14px 3px;font-size:11px;font-weight:700;letter-spacing:0.5px;color:oklch(60% 0.02 320);text-transform:uppercase">Add to playlist</div>`;
-    items += S.playlists.map(pl => `<div class="ctxrow" onclick='UI.addToPlaylist(${jsArg(pl.id)}, ${m.i})'>${esc(pl.name)}</div>`).join('');
+    items += S.playlists.length ? S.playlists.map(pl => `<div class="ctxrow" onclick='UI.addToPlaylist(${jsArg(pl.id)}, ${m.i})'>${esc(pl.name)}</div>`).join('') : '';
     items += `<div class="ctxrow" style="color:oklch(78% 0.16 330)" onclick="UI.openNewPlaylist(${m.i})">+ New playlist…</div>`;
+  } else if (m.kind === 'websong') {
+    const s = (S.webRes || [])[m.i];
+    if (!s) return '';
+    items += `<div class="ctxrow" onclick="UI.playWebAt(${m.i})">Play preview</div>`;
+    if (s.localSong) items += `<div class="ctxrow" style="color:oklch(72% 0.17 160)" onclick="UI.menuPlayWebLocal(${m.i})">Play full track (on your server)</div>`;
+    items += `<div class="ctxrow" onclick="UI.shareWeb(${m.i})">Share link</div>`;
+    items += `<div class="ctxrow" onclick="UI.downloadWeb(${m.i})"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-3px;margin-right:9px"><path d="M12 3v12"></path><polyline points="7 11 12 16 17 11"></polyline><line x1="5" y1="20" x2="19" y2="20"></line></svg>Download preview</div>`;
+    items += `<a class="ctxrow" style="display:block;color:inherit;text-decoration:none" href="https://www.youtube.com/results?search_query=${encodeURIComponent((s.artist || '') + ' ' + s.title)}" target="_blank" rel="noopener" onclick="UI.closeMenu()">Open on YouTube</a>`;
+    items += `<a class="ctxrow" style="display:block;color:inherit;text-decoration:none" href="https://open.spotify.com/search/${encodeURIComponent((s.artist || '') + ' ' + s.title)}" target="_blank" rel="noopener" onclick="UI.closeMenu()">Open on Spotify</a>`;
   } else if (m.kind === 'playlist') {
     items += `<div class="ctxrow" onclick="UI.openRenamePlaylist()">Rename</div>`;
     items += `<div class="ctxrow" style="color:oklch(72% 0.14 20)" onclick="UI.openDeletePlaylist()">Delete playlist</div>`;
@@ -575,9 +693,13 @@ function renderView(phone) {
 
   if (v.kind === 'home') {
     if (!S.home) return '<div style="color:oklch(60% 0.02 320);font-size:14px;padding:20px 4px">Loading…</div>';
-    const any = S.home.recent.length || S.home.newest.length || S.home.starred.length;
+    const hist = S.history || [];
+    const histHtml = hist.length ? `<div class="sectitle">Recently played</div>` + songListHtml(hist.slice(0, 8), { showAlbum: true }) : '';
+    const plHtml = S.playlists.length ? `<div class="sectitle">Your playlists</div><div class="shelf">${S.playlists.map(pl => playlistCardHtml(pl, cardW)).join('')}</div>` : '';
+    const any = hist.length || S.playlists.length || S.home.recent.length || S.home.newest.length || S.home.starred.length;
     if (!any) return '<div style="color:oklch(60% 0.02 320);font-size:14px;padding:20px 4px">Nothing here yet. Drop music into the library and it will appear.</div>';
-    return shelfHtml('Recently played', S.home.recent, cardW)
+    return histHtml
+      + plHtml
       + shelfHtml('Recently added', S.home.newest, cardW)
       + shelfHtml('Your favourites', S.home.starred, cardW);
   }
@@ -681,19 +803,55 @@ function renderView(phone) {
   }
 
   if (v.kind === 'search') {
+    const tabs = `<div style="display:flex;gap:10px;margin:0 0 16px">
+      <button class="chip ${S.searchSrc === 'lib' ? 'on' : ''}" onclick="UI.setSearchSrc('lib')">My library</button>
+      <button class="chip ${S.searchSrc === 'web' ? 'on' : ''}" onclick="UI.setSearchSrc('web')">Web</button>
+    </div>`;
+    if (!S.q.trim()) return tabs + `<div style="color:oklch(60% 0.02 320);font-size:14px;padding:20px 4px">${S.searchSrc === 'web' ? 'Search songs across Deezer and iTunes catalogs — play 30s previews, jump to YouTube or Spotify for the full track.' : 'Type to search your library.'}</div>`;
+    if (S.searchSrc === 'web') {
+      if (S.webLoading && !S.webRes) return tabs + '<div style="color:oklch(60% 0.02 320);font-size:14px;padding:20px 4px">Searching the web…</div>';
+      const w = S.webRes || [];
+      if (!w.length) return tabs + `<div style="color:oklch(60% 0.02 320);font-size:14px;padding:20px 4px">No results for “${esc(S.q.trim())}”.</div>`;
+      const curWebKey = (S.queue[S.qi] || {}).webKey;
+      return tabs + `<div style="display:flex;flex-direction:column;gap:2px">` + w.map((s, i) => `
+        <div class="songrow ${curWebKey === s.preview ? 'playing' : ''}" onclick="UI.playWebAt(${i})">
+          <div style="width:40px;height:40px;border-radius:6px;background:oklch(20% 0.05 330);flex-shrink:0;overflow:hidden">
+            ${s.art ? `<img src="${esc(s.art)}" loading="lazy" style="width:100%;height:100%;object-fit:cover" onerror="this.remove()">` : ''}
+          </div>
+          <div style="flex:1;min-width:0">
+            <div style="font-size:14px;font-weight:600;color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(s.title)}</div>
+            <div style="font-size:12.5px;color:oklch(65% 0.02 320);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(s.artist || '')}${s.album ? ' · ' + esc(s.album) : ''} · <span style="color:oklch(55% 0.06 330)">${s.src}</span></div>
+          </div>
+          <div style="font-size:12.5px;color:oklch(60% 0.02 320);flex-shrink:0;display:${isPhone() ? 'none' : 'block'}">${fmt(s.dur)}</div>
+          ${s.localSong ? `<span title="Already on your server — play the full track" onclick="event.stopPropagation();UI.playWebLocal(${i})" style="display:flex;flex-shrink:0;padding:4px;cursor:pointer;color:oklch(72% 0.17 160)">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="9"></circle><polyline points="8 12 11 15 16 9"></polyline></svg>
+          </span>` : ''}
+          <a href="https://www.youtube.com/results?search_query=${encodeURIComponent((s.artist || '') + ' ' + s.title)}" target="_blank" rel="noopener" title="Find on YouTube" onclick="event.stopPropagation()" style="display:flex;flex-shrink:0;padding:4px;color:oklch(70% 0.1 20)">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M23 7.5s-.2-1.6-.9-2.3c-.9-.9-1.9-.9-2.3-1C16.6 4 12 4 12 4s-4.6 0-7.8.2c-.4.1-1.4.1-2.3 1-.7.7-.9 2.3-.9 2.3S1 9.4 1 11.3v1.4c0 1.9.2 3.8.2 3.8s.2 1.6.9 2.3c.9.9 2 .9 2.5 1 1.8.2 7.4.2 7.4.2s4.6 0 7.8-.2c.4-.1 1.4-.1 2.3-1 .7-.7.9-2.3.9-2.3s.2-1.9.2-3.8v-1.4c0-1.9-.2-3.8-.2-3.8zM9.8 15.3V8.7l6.2 3.3-6.2 3.3z"></path></svg>
+          </a>
+          <a href="https://open.spotify.com/search/${encodeURIComponent((s.artist || '') + ' ' + s.title)}" target="_blank" rel="noopener" title="Find on Spotify" onclick="event.stopPropagation()" style="display:flex;flex-shrink:0;padding:4px;color:oklch(70% 0.15 150)">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 1a11 11 0 1 0 0 22 11 11 0 0 0 0-22zm5 15.9c-.2.3-.6.4-.9.2-2.5-1.5-5.7-1.9-9.4-1-.4.1-.7-.1-.8-.5-.1-.4.1-.7.5-.8 4.1-.9 7.6-.5 10.4 1.2.3.2.4.6.2.9zm1.3-3c-.2.4-.7.5-1.1.3-2.9-1.8-7.3-2.3-10.7-1.2-.4.1-.9-.1-1-.5-.1-.4.1-.9.5-1 3.9-1.2 8.8-.6 12.1 1.4.4.2.5.7.2 1zm.1-3.1C15 8.8 9.3 8.6 6 9.6c-.5.2-1-.1-1.2-.6-.2-.5.1-1 .6-1.2 3.8-1.1 10.1-.9 14 1.4.5.3.6.9.3 1.4-.2.4-.9.6-1.3.3z"></path></svg>
+          </a>
+          <button class="iconbtn" style="padding:4px;flex-shrink:0" aria-label="More" onclick="UI.webMenu(${i}, event)">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.7"></circle><circle cx="12" cy="12" r="1.7"></circle><circle cx="19" cy="12" r="1.7"></circle></svg>
+          </button>
+        </div>`).join('') + `</div>
+        <div style="color:oklch(50% 0.02 320);font-size:12px;padding:14px 4px">Tap a row to play a 30-second preview. Full tracks open in YouTube / Spotify.</div>`;
+    }
     const r = S.searchRes;
-    if (!S.q.trim()) return '<div style="color:oklch(60% 0.02 320);font-size:14px;padding:20px 4px">Type to search your library.</div>';
-    if (!r) return '<div style="color:oklch(60% 0.02 320);font-size:14px;padding:20px 4px">Searching…</div>';
+    if (!r) return tabs + '<div style="color:oklch(60% 0.02 320);font-size:14px;padding:20px 4px">Searching…</div>';
     const artists = r.artist || [], albums = r.album || [], songs = r.song || [];
-    if (!artists.length && !albums.length && !songs.length) return `<div style="color:oklch(60% 0.02 320);font-size:14px;padding:20px 4px">No results for “${esc(S.q.trim())}”.</div>`;
-    return (songs.length ? `<div class="sectitle">Songs</div>` + songListHtml(songs.slice(0, 10), { showAlbum: true }) : '')
+    if (!artists.length && !albums.length && !songs.length) return tabs + `<div style="color:oklch(60% 0.02 320);font-size:14px;padding:20px 4px">No results for “${esc(S.q.trim())}” in your library. Try the <b>Web</b> tab.</div>`;
+    return tabs + (songs.length ? `<div class="sectitle">Songs</div>` + songListHtml(songs.slice(0, 10), { showAlbum: true }) : '')
       + (artists.length ? `<div class="sectitle">Artists</div><div class="shelf">${artists.map(ar => artistHtml(ar, 110)).join('')}</div>` : '')
       + (albums.length ? `<div class="sectitle">Albums</div><div class="shelf">${albums.map(a => cardHtml(a, cardW)).join('')}</div>` : '');
   }
   return '';
 }
 
+let barDrag = false;
 function updatePlayerBar() {
+  if (barDrag) return; // do not rebuild the bar while a slider is being dragged
   const el = document.getElementById('sf-player');
   if (!el) return;
   const phone = isPhone();
@@ -704,7 +862,7 @@ function updatePlayerBar() {
   el.innerHTML = `
     <div style="display:flex;align-items:center;gap:12px;width:${phone ? 'auto' : '260px'};min-width:0;flex-shrink:0">
       <div style="width:${artSize}px;height:${artSize}px;border-radius:6px;background:oklch(20% 0.05 330);flex-shrink:0;overflow:hidden">
-        ${cur && cur.coverArt ? `<img src="${coverUrl(cur.coverArt, 112)}" style="width:100%;height:100%;object-fit:cover">` : ''}
+        ${cur && cur.coverOverride ? `<img src="${esc(cur.coverOverride)}" style="width:100%;height:100%;object-fit:cover">` : cur && cur.coverArt ? `<img src="${coverUrl(cur.coverArt, 112)}" style="width:100%;height:100%;object-fit:cover">` : ''}
       </div>
       <div style="min-width:0">
         <div style="font-size:13.5px;font-weight:600;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:${cur && cur.albumId ? 'pointer' : 'default'}" ${cur && cur.albumId ? `onclick='UI.openAlbum(${jsArg(cur.albumId)})'` : ''}>${cur ? esc(cur.title || cur.name) : 'Nothing playing'}</div>
@@ -731,8 +889,8 @@ function updatePlayerBar() {
         <span style="font-size:11px;color:oklch(65% 0.02 320);width:34px;text-align:right;display:${phone ? 'none' : 'block'}">${fmt(S.elapsed)}</span>
         <div style="flex:1;position:relative;height:4px;display:flex;align-items:center">
           <div style="position:absolute;width:100%;height:4px;border-radius:2px;background:oklch(30% 0.03 320)"></div>
-          <div style="position:absolute;height:4px;border-radius:2px;background:oklch(60% 0.22 335);width:${S.progress}%"></div>
-          <input type="range" min="0" max="100" value="${S.progress}" oninput="UI.seek(this.value)" style="width:100%;position:relative;z-index:2" />
+          <div id="sf-prog-fill" style="position:absolute;height:4px;border-radius:2px;background:oklch(60% 0.22 335);width:${S.progress}%"></div>
+          <input type="range" min="0" max="100" value="${S.progress}" oninput="UI.seek(this.value)" onpointerdown="UI.barDragStart()" style="width:100%;position:relative;z-index:2" />
         </div>
         <span style="font-size:11px;color:oklch(65% 0.02 320);width:34px;display:${phone ? 'none' : 'block'}">${fmt(S.duration)}</span>
       </div>
@@ -742,8 +900,8 @@ function updatePlayerBar() {
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="oklch(75% 0.02 320)" stroke-width="2" style="cursor:pointer;flex-shrink:0" onclick="UI.toggleMute()"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.5 8.5a5 5 0 0 1 0 7" style="opacity:${S.muted ? 0.25 : 1}"></path></svg>
       <div class="prog" style="width:70px;flex-shrink:0;position:relative;height:4px;display:flex;align-items:center">
         <div style="position:absolute;width:100%;height:4px;border-radius:2px;background:oklch(30% 0.03 320)"></div>
-        <div style="position:absolute;height:4px;border-radius:2px;background:oklch(62% 0.2 340);width:${S.muted ? 0 : S.volume}%"></div>
-        <input type="range" min="0" max="100" value="${S.muted ? 0 : S.volume}" oninput="UI.setVolume(this.value)" style="width:100%;position:relative;z-index:2" />
+        <div id="sf-vol-fill" style="position:absolute;height:4px;border-radius:2px;background:oklch(62% 0.2 340);width:${S.muted ? 0 : S.volume}%"></div>
+        <input type="range" min="0" max="100" value="${S.muted ? 0 : S.volume}" oninput="UI.setVolume(this.value)" onpointerdown="UI.barDragStart()" style="width:100%;position:relative;z-index:2" />
       </div>
     </div>`;
 }
@@ -782,16 +940,48 @@ function wireEye() {
   const eye = document.getElementById('sf-eye'), pupil = document.getElementById('sf-pupil');
   if (!eye || !pupil) return;
   const base = (eye.offsetWidth - pupil.offsetWidth) / 2;
-  const look = (mx, my) => {
-    const r = eye.getBoundingClientRect();
-    if (!r.width) return;
-    const dx = mx - (r.left + r.width / 2), dy = my - (r.top + r.height / 2);
-    const d = Math.min(Math.hypot(dx, dy), 60), a = Math.atan2(dy, dx);
-    pupil.style.top = (base + Math.sin(a) * d / 60 * base) + 'px';
-    pupil.style.left = (base + Math.cos(a) * d / 60 * base) + 'px';
+  const center = () => { pupil.style.top = base + 'px'; pupil.style.left = base + 'px'; };
+  // On touch devices there is no hovering cursor to follow — keep the pupil centered and only blink.
+  const isTouch = window.matchMedia('(hover: none)').matches || ('ontouchstart' in window);
+  if (!isTouch) {
+    let idleTimer = null;
+    const look = (mx, my) => {
+      const r = eye.getBoundingClientRect();
+      if (!r.width) return;
+      const dx = mx - (r.left + r.width / 2), dy = my - (r.top + r.height / 2);
+      const d = Math.min(Math.hypot(dx, dy), 60), a = Math.atan2(dy, dx);
+      pupil.style.top = (base + Math.sin(a) * d / 60 * base) + 'px';
+      pupil.style.left = (base + Math.cos(a) * d / 60 * base) + 'px';
+    };
+    window.onmousemove = (e) => {
+      lastMouse = { x: e.clientX, y: e.clientY };
+      pupil.style.transition = 'transform .12s ease-out';
+      look(e.clientX, e.clientY);
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => { // idle: drift back to center after 5s of no movement
+        pupil.style.transition = 'top 1.2s ease, left 1.2s ease, transform .12s ease-out';
+        center();
+      }, 5000);
+      eyeTimers.push(idleTimer);
+    };
+    if (lastMouse) look(lastMouse.x, lastMouse.y); // keep gaze across re-renders instead of snapping to center
+  }
+  // Poke: clicking the eye squishes + shakes it, then it recovers as if nothing happened.
+  eye.style.cursor = 'pointer';
+  eye.onclick = () => {
+    eye.style.transition = 'transform .09s ease-out';
+    pupil.style.transition = 'transform .09s ease-out';
+    pupil.style.transform = 'scaleY(0.08)'; // squeeze shut
+    let n = 0;
+    const shake = setInterval(() => {
+      eye.style.transform = `translateX(${[-3, 3, -2, 2, 0][n]}px) scale(0.9)`;
+      if (++n >= 5) {
+        clearInterval(shake);
+        eye.style.transform = ''; pupil.style.transform = ''; // reopen, back to normal
+      }
+    }, 55);
+    eyeTimers.push(shake);
   };
-  window.onmousemove = (e) => { lastMouse = { x: e.clientX, y: e.clientY }; look(e.clientX, e.clientY); };
-  if (lastMouse) look(lastMouse.x, lastMouse.y); // keep gaze across re-renders instead of snapping to center
   const blink = () => {
     const t = setTimeout(() => {
       pupil.style.transform = 'scaleY(0.08)';
@@ -826,7 +1016,27 @@ const UI = {
   toggleQueue: () => { S.queueOpen = !S.queueOpen; render(); },
   jumpQueue: (i) => { S.qi = i; startCurrent(); },
   songMenu: (i, ev) => { ev.stopPropagation(); S.menu = { kind: 'song', i, x: ev.clientX, y: ev.clientY }; render(); },
+  webMenu: (i, ev) => { ev.stopPropagation(); S.menu = { kind: 'websong', i, x: ev.clientX, y: ev.clientY }; render(); },
   plMenu: (ev) => { ev.stopPropagation(); S.menu = { kind: 'playlist', x: ev.clientX, y: ev.clientY }; render(); },
+  menuFavSong: (i) => { const s = S.ctx[i]; S.menu = null; if (s) toggleFavSong(s.id); else render(); },
+  shareSong: async (i) => {
+    const s = S.ctx[i]; S.menu = null; render();
+    if (!s) return;
+    try {
+      const r = await sub('createShare', { id: s.id });
+      const url = r.shares && r.shares.share && r.shares.share[0] && r.shares.share[0].url;
+      if (url) copyText(url, 'Share link copied'); else toast('Could not create share');
+    } catch (e) { toast('Sharing not available'); }
+  },
+  downloadSong: (i) => { const s = S.ctx[i]; S.menu = null; render(); if (s) triggerDownload(downloadUrl(s.id), (s.artist ? s.artist + ' - ' : '') + (s.title || 'track')); },
+  menuPlayWebLocal: (i) => { S.menu = null; UI.playWebLocal(i); },
+  shareWeb: (i) => {
+    const s = (S.webRes || [])[i]; S.menu = null; render();
+    if (!s) return;
+    const link = s.link || ('https://www.youtube.com/results?search_query=' + encodeURIComponent((s.artist || '') + ' ' + s.title));
+    copyText(link, 'Track link copied');
+  },
+  downloadWeb: (i) => { const s = (S.webRes || [])[i]; S.menu = null; render(); if (s && s.preview) triggerDownload(s.preview, (s.artist ? s.artist + ' - ' : '') + (s.title || 'preview') + ' (preview)'); },
   closeMenu: () => { S.menu = null; render(); },
   closeModal: () => { S.modal = null; render(); },
   playNext: (i) => {
@@ -906,6 +1116,20 @@ const UI = {
     }
     const el2 = document.getElementById('sf-search'); if (el2) { el2.focus(); el2.setSelectionRange(pos, pos); }
   },
+  setSearchSrc: (src) => {
+    S.searchSrc = src;
+    if (S.q.trim()) { clearTimeout(searchTimer); searchTimer = setTimeout(doSearch, 100); }
+    render(); refocusSearch();
+  },
+  playWebAt: (i) => {
+    const s = (S.webRes || [])[i];
+    if (!s || !s.preview) return;
+    playQueue([{ id: null, webKey: s.preview, title: s.title + ' (preview)', artist: s.artist, album: s.album, streamOverride: s.preview, coverOverride: s.art }], 0);
+  },
+  playWebLocal: (i) => {
+    const s = (S.webRes || [])[i];
+    if (s && s.localSong) playQueue([s.localSong], 0);
+  },
   nav: (id) => {
     if (NAV_MAIN.some(l => l.id === id)) go({ kind: id, nav: id });
     else go({ kind: 'albums', nav: id });
@@ -915,6 +1139,10 @@ const UI = {
   openAlbum: (id) => go({ kind: 'album', nav: null, albumId: id }),
   openShares: () => go({ kind: 'shares', nav: null }),
   playAlbumById: (id, ev) => { if (ev) ev.stopPropagation(); playAlbumId(id); },
+  playPlaylistById: async (id, ev) => {
+    if (ev) ev.stopPropagation();
+    try { const r = await sub('getPlaylist', { id }); const songs = (r.playlist && r.playlist.entry) || []; if (songs.length) playQueue(songs, 0); } catch (e) { console.warn(e); }
+  },
   playCtx: (i) => { if (S.ctx && S.ctx.length) playQueue(S.ctx, i); },
   playCtxShuffled: () => {
     if (!S.ctx || !S.ctx.length) return;
@@ -932,9 +1160,21 @@ const UI = {
     S.repeatMode = S.repeatMode === 'off' ? 'all' : S.repeatMode === 'all' ? 'one' : 'off';
     updatePlayerBar();
   },
-  toggleMute: () => { S.muted = !S.muted; audio.muted = S.muted; updatePlayerBar(); },
-  setVolume: (v) => { S.volume = Number(v); S.muted = false; audio.muted = false; audio.volume = S.volume / 100; updatePlayerBar(); },
-  seek: (pct) => { if (audio.duration) audio.currentTime = (pct / 100) * audio.duration; },
+  toggleMute: () => { S.muted = !S.muted; audio.muted = S.muted; savePrefs(); updatePlayerBar(); },
+  barDragStart: () => {
+    barDrag = true;
+    window.addEventListener('pointerup', () => { barDrag = false; updatePlayerBar(); }, { once: true });
+  },
+  setVolume: (v) => {
+    S.volume = Number(v); S.muted = false; audio.muted = false; audio.volume = S.volume / 100;
+    const f = document.getElementById('sf-vol-fill'); if (f) f.style.width = S.volume + '%';
+    savePrefs();
+    if (!barDrag) updatePlayerBar();
+  },
+  seek: (pct) => {
+    if (audio.duration) audio.currentTime = (pct / 100) * audio.duration;
+    const f = document.getElementById('sf-prog-fill'); if (f) f.style.width = pct + '%';
+  },
   logout,
   doLogin: async () => {
     const u = document.getElementById('sf-user').value.trim();
@@ -961,7 +1201,19 @@ document.addEventListener('keydown', (e) => {
 });
 
 /* ================= boot ================= */
+/* favicon: static eye, blinks once when you return to the tab */
+const FAVICON_OPEN = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='15' fill='%23b13bd6'/%3E%3Ccircle cx='16' cy='16' r='8.5' fill='%23241033'/%3E%3C/svg%3E";
+const FAVICON_SHUT = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='15' fill='%23b13bd6'/%3E%3Crect x='7' y='14.5' width='18' height='3' rx='1.5' fill='%23241033'/%3E%3C/svg%3E";
+function setFavicon(href) { const el = document.getElementById('sf-favicon'); if (el) el.href = href; }
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return;
+  setFavicon(FAVICON_SHUT);
+  setTimeout(() => setFavicon(FAVICON_OPEN), 150);
+});
+
 loadAuth();
+loadPrefs();
+loadHistory();
 if (S.auth) {
   render();
   sub('ping').then(() => loadSidebar().then(loadView)).catch(() => { logout(); });
