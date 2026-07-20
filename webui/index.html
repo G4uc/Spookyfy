@@ -23,6 +23,13 @@
   .plitem { display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 20px;font-size:14px;border-left:3px solid transparent;color:oklch(72% 0.02 320);cursor:pointer; }
   .plitem:hover { color:#fff; }
   .plitem.active { background:linear-gradient(90deg, oklch(30% 0.12 340), transparent);border-left-color:oklch(62% 0.2 340);color:oklch(96% 0.01 320); }
+  /* Desktop-only (real pointer + hover support): nudge sidebar items toward
+     the center with a springy easing instead of just swapping color. */
+  @media (hover: hover) and (pointer: fine) {
+    .navitem, .plitem { transition: transform .25s cubic-bezier(.22,1,.36,1), color .15s ease, background-color .15s ease; }
+    .navitem:hover, .plitem:hover { transform: translateX(8px); }
+    .navitem:hover:not(.active), .plitem:hover:not(.active) { background: oklch(28% 0.06 335 / 0.35); }
+  }
   .card { background:oklch(18% 0.03 325 / 0.7);backdrop-filter:blur(6px);border-radius:10px;overflow:hidden;border:1px solid oklch(28% 0.04 330 / 0.7);cursor:pointer;flex-shrink:0; }
   .card.playing { border-color:oklch(62% 0.2 340); }
   .card .hoverplay { position:absolute;right:10px;bottom:10px;width:42px;height:42px;border-radius:50%;background:oklch(60% 0.2 340);display:flex;align-items:center;justify-content:center;opacity:0;transform:translateY(6px);transition:opacity .2s,transform .2s;box-shadow:0 6px 16px rgba(0,0,0,.5); }
