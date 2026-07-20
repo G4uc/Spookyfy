@@ -16,9 +16,11 @@ proxy/mock scripts in this repo (navidrome-win/spookyfi_proxy.py, mock_server.py
 import base64
 import json
 import os
+import re
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -30,6 +32,46 @@ PORT = int(os.environ.get("PORT", "8001"))
 
 _token_lock = threading.Lock()
 _token = {"value": None, "expires": 0}
+
+# Cache of search-query -> YouTube videoId so repeat clicks are instant and we
+# don't hammer YouTube. No API key needed: we fetch the public results page and
+# pull the first videoId out of the embedded ytInitialData JSON.
+_yt_lock = threading.Lock()
+_yt_cache = {}
+_YT_ID_RE = re.compile(r'"videoId":"([\w-]{11})"')
+
+
+def resolve_youtube(query):
+    key = query.strip().lower()
+    if not key:
+        return None
+    with _yt_lock:
+        if key in _yt_cache:
+            return _yt_cache[key]
+    url = "https://www.youtube.com/results?" + urllib.parse.urlencode(
+        {"search_query": query, "hl": "en", "sp": "EgIQAQ%3D%3D"}  # sp filter = videos only
+    )
+    req = urllib.request.Request(url, headers={
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                      "(KHTML, like Gecko) Chrome/120.0 Safari/537.36",
+        "Accept-Language": "en-US,en;q=0.9",
+        "Cookie": "CONSENT=YES+cb; SOCS=CAI",  # skip the EU consent interstitial
+    })
+    vid = None
+    try:
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            html = resp.read().decode("utf-8", "replace")
+        m = _YT_ID_RE.search(html)
+        if m:
+            vid = m.group(1)
+    except Exception:
+        vid = None
+    with _yt_lock:
+        _yt_cache[key] = vid
+        if len(_yt_cache) > 500:
+            _yt_cache.clear()
+            _yt_cache[key] = vid
+    return vid
 
 
 def get_token(force=False):
@@ -76,6 +118,14 @@ class Handler(BaseHTTPRequestHandler):
             return resp.status, resp.read(), resp.headers.get("Content-Type", "application/json")
 
     def do_GET(self):
+        # YouTube exact-video resolver — independent of Spotify config.
+        if self.path.startswith("/__yt"):
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            q = (qs.get("q") or [""])[0]
+            vid = resolve_youtube(q)
+            if vid:
+                return self._json(200, {"videoId": vid, "url": "https://www.youtube.com/watch?v=" + vid})
+            return self._json(404, {"error": "no video found"})
         if not CLIENT_ID or not CLIENT_SECRET:
             return self._json(503, {"error": "Spotify not configured (missing SPOTIFY_CLIENT_ID/SECRET)"})
         try:

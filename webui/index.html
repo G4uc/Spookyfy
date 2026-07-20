@@ -865,7 +865,7 @@ function menuHtml() {
     if (s.localSong) items += `<div class="ctxrow" style="color:oklch(72% 0.17 160)" onclick="UI.menuPlayWebLocal(${m.i})">Play full track (on your server)</div>`;
     items += `<div class="ctxrow" onclick="UI.shareWeb(${m.i})">Share link</div>`;
     if (s.preview) items += `<div class="ctxrow" onclick="UI.downloadWeb(${m.i})"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-3px;margin-right:9px"><path d="M12 3v12"></path><polyline points="7 11 12 16 17 11"></polyline><line x1="5" y1="20" x2="19" y2="20"></line></svg>Download preview</div>`;
-    items += `<a class="ctxrow" style="display:block;color:inherit;text-decoration:none" href="https://www.youtube.com/results?search_query=${encodeURIComponent((s.artist || '') + ' ' + s.title)}" target="_blank" rel="noopener" onclick="UI.closeMenu()">Open on YouTube</a>`;
+    items += `<div class="ctxrow" onclick="UI.openYouTube(${m.i})">Open on YouTube</div>`;
     items += `<a class="ctxrow" style="display:block;color:inherit;text-decoration:none" href="${esc((s.src === 'Spotify' && s.link) ? s.link : 'https://open.spotify.com/search/' + encodeURIComponent((s.artist || '') + ' ' + s.title))}" target="_blank" rel="noopener" onclick="UI.closeMenu()">Open on Spotify</a>`;
   } else if (m.kind === 'playlist') {
     items += `<div class="ctxrow" onclick="UI.openRenamePlaylist()">Rename</div>`;
@@ -1120,10 +1120,9 @@ function renderView(phone) {
 
 function webListHtml(pairs) {
   const curWebKey = (S.queue[S.qi] || {}).webKey;
-  const ytHref = (s) => 'https://www.youtube.com/results?search_query=' + encodeURIComponent((s.artist || '') + ' ' + s.title);
-  const ytIcon = (s) => `<a href="${ytHref(s)}" target="_blank" rel="noopener" title="Find on YouTube" onclick="event.stopPropagation()" style="display:flex;flex-shrink:0;padding:4px;color:oklch(70% 0.1 20)">
+  const ytIcon = (i) => `<span title="Play the video on YouTube" onclick="event.stopPropagation();UI.openYouTube(${i})" style="display:flex;flex-shrink:0;padding:4px;cursor:pointer;color:oklch(70% 0.1 20)">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M23 7.5s-.2-1.6-.9-2.3c-.9-.9-1.9-.9-2.3-1C16.6 4 12 4 12 4s-4.6 0-7.8.2c-.4.1-1.4.1-2.3 1-.7.7-.9 2.3-.9 2.3S1 9.4 1 11.3v1.4c0 1.9.2 3.8.2 3.8s.2 1.6.9 2.3c.9.9 2 .9 2.5 1 1.8.2 7.4.2 7.4.2s4.6 0 7.8-.2c.4-.1 1.4-.1 2.3-1 .7-.7.9-2.3.9-2.3s.2-1.9.2-3.8v-1.4c0-1.9-.2-3.8-.2-3.8zM9.8 15.3V8.7l6.2 3.3-6.2 3.3z"></path></svg>
-          </a>`;
+          </span>`;
   const spIcon = (s) => `<a href="${esc(s.link)}" target="_blank" rel="noopener" title="Open on Spotify" onclick="event.stopPropagation()" style="display:flex;flex-shrink:0;padding:4px;color:oklch(70% 0.15 150)">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 1a11 11 0 1 0 0 22 11 11 0 0 0 0-22zm5 15.9c-.2.3-.6.4-.9.2-2.5-1.5-5.7-1.9-9.4-1-.4.1-.7-.1-.8-.5-.1-.4.1-.7.5-.8 4.1-.9 7.6-.5 10.4 1.2.3.2.4.6.2.9zm1.3-3c-.2.4-.7.5-1.1.3-2.9-1.8-7.3-2.3-10.7-1.2-.4.1-.9-.1-1-.5-.1-.4.1-.9.5-1 3.9-1.2 8.8-.6 12.1 1.4.4.2.5.7.2 1zm.1-3.1C15 8.8 9.3 8.6 6 9.6c-.5.2-1-.1-1.2-.6-.2-.5.1-1 .6-1.2 3.8-1.1 10.1-.9 14 1.4.5.3.6.9.3 1.4-.2.4-.9.6-1.3.3z"></path></svg>
           </a>`;
@@ -1142,7 +1141,7 @@ function webListHtml(pairs) {
           ${s.localSong ? `<span title="Already on your server — play the full track" onclick="event.stopPropagation();UI.playWebLocal(${i})" style="display:flex;flex-shrink:0;padding:4px;cursor:pointer;color:oklch(72% 0.17 160)">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="9"></circle><polyline points="8 12 11 15 16 9"></polyline></svg>
           </span>` : ''}
-          ${ytIcon(s)}
+          ${ytIcon(i)}
           ${onSpotify ? spIcon(s) : ''}
           <button class="iconbtn" style="padding:4px;flex-shrink:0" aria-label="More" onclick="UI.webMenu(${i}, event)">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.7"></circle><circle cx="12" cy="12" r="1.7"></circle><circle cx="19" cy="12" r="1.7"></circle></svg>
@@ -1363,6 +1362,22 @@ const UI = {
     copyText(link, 'Track link copied');
   },
   downloadWeb: (i) => { const s = (S.webRes || [])[i]; S.menu = null; render(); if (s && s.preview) triggerDownload(s.preview, (s.artist ? s.artist + ' - ' : '') + (s.title || 'preview') + ' (preview)'); },
+  openYouTube: async (i) => {
+    const s = (S.webRes || [])[i];
+    S.menu = null;
+    if (!s) return;
+    const query = ((s.artist || '') + ' ' + s.title).trim();
+    const searchUrl = 'https://www.youtube.com/results?search_query=' + encodeURIComponent(query);
+    const w = window.open('about:blank', '_blank'); // open synchronously so it isn't popup-blocked
+    try {
+      const r = await fetch('/ext/yt/resolve?' + new URLSearchParams({ q: query }));
+      const j = r.ok ? await r.json() : null;
+      const dest = (j && j.url) || searchUrl;
+      if (w) w.location = dest; else window.open(dest, '_blank');
+    } catch (e) {
+      if (w) w.location = searchUrl; else window.open(searchUrl, '_blank');
+    }
+  },
   closeMenu: () => { S.menu = null; render(); },
   closeModal: () => { S.modal = null; render(); },
   playNext: (i) => {
