@@ -26,7 +26,12 @@ The UI has autoplay (queue ends → similar songs keep playing), per-song/artist
 radio, and a "Made for you" home shelf. They get smarter in three steps:
 
 1. **Last.fm key** (5 min, biggest win): get a free API key at https://www.last.fm/api,
-   uncomment `ND_LASTFM_APIKEY`/`ND_LASTFM_SECRET` in `docker-compose.yml`, restart.
+   then create a git-ignored `.env` file next to `docker-compose.yml`:
+   ```
+   LASTFM_APIKEY=your-key
+   LASTFM_SECRET=your-secret
+   ```
+   and restart (`docker compose up -d`). Never commit the key — the repo is public.
    Similar songs, artist radio, and artist "Popular" light up instantly. Until then,
    autoplay falls back to same-artist / random library tracks.
 2. **Discover Weekly**: make a ListenBrainz account, put the token in Navidrome

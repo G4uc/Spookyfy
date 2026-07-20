@@ -5,5 +5,8 @@ navidrome/data/
 navidrome-win/
 music-test/
 
+# Secrets (Last.fm key etc.) — never commit
+.env
+
 # Claude Code local settings
 .claude/

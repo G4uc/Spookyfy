@@ -12,9 +12,12 @@ services:
       ND_SESSIONTIMEOUT: 24h
       ND_ENABLESHARING: "true"
       ND_LISTENBRAINZ_ENABLED: "true"
-      # Recommendations (see README "Recommendations"): free key from https://www.last.fm/api
-      # ND_LASTFM_APIKEY: "your-key"
-      # ND_LASTFM_SECRET: "your-secret"
+      # Recommendations (see README "Recommendations"). Values come from a
+      # git-ignored .env file next to this compose file:
+      #   LASTFM_APIKEY=...
+      #   LASTFM_SECRET=...
+      ND_LASTFM_APIKEY: ${LASTFM_APIKEY:-}
+      ND_LASTFM_SECRET: ${LASTFM_SECRET:-}
       # Needed for the ListenBrainz daily/weekly playlists plugin:
       # ND_PLUGINS_ENABLED: "true"
       ND_DEFAULTTHEME: "Spotify-ish"
