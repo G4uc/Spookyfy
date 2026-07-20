@@ -42,6 +42,19 @@ services:
     working_dir: /app
     command: ["python", "server.py"]
 
+  lastfm-proxy:
+    image: python:3.12-alpine
+    container_name: lastfm-proxy
+    restart: unless-stopped
+    environment:
+      # Read-only catalog lookups only (artist bios/similar-artists), same
+      # key already used above for ND_LASTFM_APIKEY.
+      LASTFM_APIKEY: ${LASTFM_APIKEY:-}
+    volumes:
+      - ./lastfm-proxy:/app:ro
+    working_dir: /app
+    command: ["python", "server.py"]
+
   spookyfi-ui:
     image: nginx:alpine
     container_name: spookyfi-ui
@@ -54,3 +67,4 @@ services:
     depends_on:
       - navidrome
       - spotify-proxy
+      - lastfm-proxy
