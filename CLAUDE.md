@@ -120,5 +120,13 @@ if it's a batch of several changes, summarize each one, not just the last.
 End commit messages with the standard
 `Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>` trailer.
 
+## Ask when a request isn't 100% clear
+If any part of what's being asked is ambiguous, ties into existing behavior in
+more than one plausible way, or could reasonably mean two different things —
+ask before implementing, rather than guessing and building the wrong thing.
+This applies even mid-task: if a follow-up instruction only partially
+resolves the ambiguity, ask about the part that's still unclear instead of
+picking an interpretation silently.
+
 Never `git add`/commit `.env`, `navidrome-win/`, or `music-test/` — they're
 git-ignored on purpose (secrets and local-only test fixtures).
