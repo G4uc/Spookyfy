@@ -58,7 +58,7 @@ const S = {
   home: null,          // {recent, newest, starred}
   detail: null,        // album page: {info, songs}
   artistDetail: null,  // artist page: {artist, topSongs, albums}
-  searchRes: null, searchReturn: null, webRes: null, webLoading: false,
+  searchRes: null, searchReturn: null, webRes: null, webLoading: false, dzExtra: [], dzShown: false, spotifyStatus: 'ok',
   q: '', activeGenres: [],
   accountOpen: false, albumsExpanded: true, playlistsExpanded: true,
   sidebarOpen: false, sidebarCollapsed: false, queueOpen: false,
@@ -476,8 +476,11 @@ async function webSearch() {
   const q = S.q.trim();
   if (!q) return;
   S.webLoading = true; render(); refocusSearch();
+  S.spotifyStatus = 'ok';
   const [sp, dz, lib] = await Promise.all([
-    fetch('/ext/spotify/search?' + new URLSearchParams({ q, type: 'track', limit: 10 })).then(r => r.ok ? r.json() : null).catch(() => null),
+    fetch('/ext/spotify/search?' + new URLSearchParams({ q, type: 'track', limit: 10 }))
+      .then(r => { if (r.status === 503) { S.spotifyStatus = 'unconfigured'; return null; } if (!r.ok) { S.spotifyStatus = 'error'; return null; } return r.json(); })
+      .catch(() => { S.spotifyStatus = 'error'; return null; }),
     fetch('/ext/deezer/search?' + new URLSearchParams({ q, limit: 20 })).then(r => r.json()).catch(() => null),
     sub('search3', { query: q, artistCount: 0, albumCount: 0, songCount: 100 }).catch(() => null),
   ]);
@@ -487,9 +490,11 @@ async function webSearch() {
   const findLocal = (title, artist) => libSongs.find(ls => norm(ls.title) === norm(title)
     && (norm(ls.artist).includes(norm(artist)) || norm(artist).includes(norm(ls.artist))));
 
-  // Spotify has much better search relevance and artwork, but its API gives no
-  // playable preview audio for new apps — so previews are backfilled from Deezer
-  // by matching title+artist. Deezer hits Spotify didn't find are kept as-is.
+  // Spotify has much better search relevance and artwork, so it's the primary
+  // (and only default) result list. Its API gives no playable preview audio
+  // for new apps, so previews are quietly backfilled from a Deezer search —
+  // Deezer hits Spotify didn't already cover are held back rather than shown,
+  // available on demand via the "Search Deezer too" button.
   const dzByKey = new Map();
   ((dz && dz.data) || []).forEach(x => dzByKey.set(norm(x.title) + '|' + norm(x.artist && x.artist.name), x));
   const res = [];
@@ -505,17 +510,22 @@ async function webSearch() {
       link: x.external_urls && x.external_urls.spotify, dur: Math.round((x.duration_ms || 0) / 1000),
     });
   });
-  dzByKey.forEach(x => res.push({
+  const extra = [];
+  dzByKey.forEach(x => extra.push({
     src: 'Deezer', title: x.title, artist: x.artist && x.artist.name, album: x.album && x.album.title,
     art: x.album && x.album.cover_medium, preview: x.preview, link: x.link, dur: x.duration,
   }));
   const seen = new Set();
-  S.webRes = res.filter(r => {
+  const dedup = (list) => list.filter(r => {
     if (!r.title) return false;
     const k = (r.title + '|' + (r.artist || '')).toLowerCase();
     if (seen.has(k)) return false; seen.add(k); return true;
   });
+  S.webRes = dedup(res);
+  S.dzExtra = dedup(extra);
+  S.dzShown = false;
   S.webRes.forEach(r => { r.localSong = findLocal(r.title, r.artist) || null; });
+  S.dzExtra.forEach(r => { r.localSong = findLocal(r.title, r.artist) || null; });
   S.webLoading = false;
   render(); refocusSearch();
 }
@@ -1061,15 +1071,20 @@ function renderView(phone) {
     }
     const r = S.searchRes;
     const w = S.webRes || [];
-    const webPairs = w.map((s, i) => ({ s, i })).filter(p => !p.s.localSong).slice(0, 15);
+    const webPairs = w.map((s, i) => ({ s, i })).filter(p => !p.s.localSong).slice(0, 25);
     const artists = (r && r.artist) || [], albums = (r && r.album) || [], songs = (r && r.song) || [];
     if (!r && S.webLoading && !w.length) return '<div style="color:oklch(60% 0.02 320);font-size:14px;padding:20px 4px">Searching…</div>';
     let out = '';
     if (songs.length) out += `<div class="sectitle">Songs</div>` + songListHtml(songs.slice(0, 10), { showAlbum: true });
     if (artists.length) out += `<div class="sectitle">Artists</div><div class="shelf">${artists.map(ar => artistHtml(ar, 110)).join('')}</div>`;
     if (albums.length) out += `<div class="sectitle">Albums</div><div class="shelf">${albums.map(a => cardHtml(a, cardW)).join('')}</div>`;
+    const dzBtn = !S.dzShown && (S.dzExtra || []).length
+      ? `<div style="padding:10px 4px 4px"><button class="chip" onclick="UI.showDeezerExtra()">Search Deezer too (${S.dzExtra.length} more result${S.dzExtra.length === 1 ? '' : 's'})</button></div>` : '';
+    const spotifyNote = !S.webLoading && S.spotifyStatus !== 'ok'
+      ? `<div style="font-size:12px;color:oklch(60% 0.1 40);padding:2px 4px 8px">${S.spotifyStatus === 'unconfigured' ? 'Spotify search isn’t set up on this server — see README "Web search".' : 'Couldn’t reach Spotify search right now.'}</div>` : '';
     if (S.webLoading && !w.length) out += `<div class="sectitle">From the web</div><div style="color:oklch(60% 0.02 320);font-size:14px;padding:6px 4px">Searching the web…</div>`;
-    else if (webPairs.length) out += `<div class="sectitle">From the web</div>` + webListHtml(webPairs);
+    else if (webPairs.length) out += `<div class="sectitle">From the web</div>` + spotifyNote + webListHtml(webPairs) + dzBtn;
+    else if (!S.webLoading && (dzBtn || spotifyNote)) out += `<div class="sectitle">From the web</div>` + spotifyNote + dzBtn;
     if (!out) out = `<div style="color:oklch(60% 0.02 320);font-size:14px;padding:20px 4px">No results for “${esc(S.q.trim())}”.</div>`;
     return out;
   }
@@ -1408,7 +1423,7 @@ const UI = {
       render();
     } else {
       // stay on the search view when the box is cleared — it shows recent searches
-      S.searchRes = null; S.webRes = null;
+      S.searchRes = null; S.webRes = null; S.dzExtra = []; S.dzShown = false;
       render();
     }
     const el2 = document.getElementById('sf-search'); if (el2) { el2.focus(); el2.setSelectionRange(pos, pos); }
@@ -1428,6 +1443,11 @@ const UI = {
     render(); refocusSearch();
   },
   removeRecent: (q, ev) => { if (ev) ev.stopPropagation(); removeRecentSearch(q); render(); },
+  showDeezerExtra: () => {
+    S.webRes = (S.webRes || []).concat(S.dzExtra || []);
+    S.dzExtra = []; S.dzShown = true;
+    render();
+  },
   clearRecent: () => { if (S.auth) localStorage.removeItem('sf-recent-' + S.auth.u); render(); },
   playWebAt: (i) => {
     const s = (S.webRes || [])[i];
