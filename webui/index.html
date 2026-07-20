@@ -256,7 +256,7 @@ function pushHistory(song) {
   if (!S.auth || !song || !song.id) return; // only real library tracks (not web previews)
   S.history = (S.history || []).filter(s => s.id !== song.id);
   S.history.unshift({ id: song.id, title: song.title, artist: song.artist, album: song.album, albumId: song.albumId, artistId: song.artistId, coverArt: song.coverArt, duration: song.duration });
-  if (S.history.length > 20) S.history.length = 20;
+  if (S.history.length > 10) S.history.length = 10;
   localStorage.setItem('sf-history-' + S.auth.u, JSON.stringify(S.history));
 }
 
@@ -948,7 +948,7 @@ function renderView(phone) {
         </div>
         <div style="font-size:12.5px;color:oklch(60% 0.02 320);flex-shrink:0">${fmt(s.duration)}</div>
       </div>`).join('') + `</div>` : '';
-    const histHtml = hist.length ? `<div class="sectitle">Recently played</div>` + songListHtml(hist.slice(0, 8), { showAlbum: true }) : '';
+    const histHtml = hist.length ? `<div class="sectitle">Recently played</div>` + songListHtml(hist.slice(0, 10), { showAlbum: true }) : '';
     const plHtml = ownPls.length ? `<div class="sectitle">Your playlists</div><div class="shelf">${ownPls.map(pl => playlistCardHtml(pl, cardW)).join('')}</div>` : '';
     const any = hist.length || S.playlists.length || ml || S.home.recent.length || S.home.newest.length || S.home.starred.length;
     if (!any) return '<div style="color:oklch(60% 0.02 320);font-size:14px;padding:20px 4px">Nothing here yet. Drop music into the library and it will appear.</div>';
