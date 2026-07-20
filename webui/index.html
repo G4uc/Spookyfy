@@ -76,8 +76,8 @@ const S = {
 };
 const NAV_MAIN = [
   { id:'home', label:'Home' },
-  { id:'artists', label:'Artists' },
   { id:'liked', label:'Liked Songs' },
+  { id:'artists', label:'Artists' },
   { id:'radios', label:'Radios' },
 ];
 const ALBUM_NAV = [
@@ -309,6 +309,16 @@ function saveCoverEntry(kind, id, dataUrl) {
   }
 }
 function customCover(kind, id) { return (S.covers || {})[kind + ':' + id] || null; }
+
+/* ================= shown public playlists (per-user, persisted) ================= */
+function loadShownPublicIds() {
+  if (!S.auth) return new Set();
+  try { return new Set(JSON.parse(localStorage.getItem('sf-shownpl-' + S.auth.u)) || []); } catch (e) { return new Set(); }
+}
+function saveShownPublicIds(ids) {
+  if (!S.auth) return;
+  try { localStorage.setItem('sf-shownpl-' + S.auth.u, JSON.stringify([...ids])); } catch (e) {}
+}
 
 /* ================= cover crop tool ================= */
 function handleCoverFile(ev) {
@@ -723,6 +733,11 @@ function render() {
   // truncating. On phone the panel is already full-width, so there's nothing
   // to push.
   const sidePanelW = phone ? 0 : (S.queueOpen ? 340 : (S.lyricsOpen ? 400 : 0));
+  // Sidebar only shows your own playlists plus other users' public ones
+  // you've explicitly turned on via the "+ New playlist" > Existing tab —
+  // everyone's public playlists don't clutter your sidebar by default.
+  const shownPublicIds = loadShownPublicIds();
+  const visiblePlaylists = S.playlists.filter(pl => pl.owner === S.auth.u || shownPublicIds.has(pl.id));
   const v = S.view;
 
   app.innerHTML = `
@@ -755,6 +770,7 @@ function render() {
           <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="8" r="4"></circle><path d="M4 21c0-4 4-6 8-6s8 2 8 6"></path></svg>
         </div>
         ${S.accountOpen ? `
+        <div style="position:fixed;inset:0;z-index:29" onclick="UI.toggleAccount()"></div>
         <div style="position:absolute;top:40px;right:0;background:oklch(16% 0.05 330);border:1px solid oklch(30% 0.05 330);border-radius:10px;padding:6px;width:170px;box-shadow:0 10px 30px rgba(0,0,0,0.5);z-index:50">
           <div class="menu-row" style="padding:8px 10px;font-size:13px;border-radius:6px;color:oklch(70% 0.02 320)">${esc(S.auth.u)}</div>
           <div class="menu-row" style="padding:8px 10px;font-size:13px;border-radius:6px;cursor:pointer" onclick="UI.openShares()">Shares</div>
@@ -779,7 +795,7 @@ function render() {
         ${rail ? '' : `
         <div style="display:flex;align-items:center;justify-content:space-between;padding:0 20px 12px;cursor:pointer" onclick="UI.toggleAlbums()">
           <div style="display:flex;align-items:center;gap:8px;color:oklch(95% 0.01 320);font-weight:700;font-size:14px;letter-spacing:0.3px;text-transform:uppercase">
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 18 12 6 20 6 4"></polygon></svg>
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M3 5a2 2 0 0 1 2-2h4l2 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5z"></path></svg>
             Albums
           </div>
           <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" style="transform:rotate(${S.albumsExpanded ? 0 : -90}deg);transition:transform .15s"><polyline points="6 9 12 15 18 9"></polyline></svg>
@@ -802,12 +818,12 @@ function render() {
             <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" style="transform:rotate(${S.playlistsExpanded ? 0 : -90}deg);transition:transform .15s"><polyline points="6 9 12 15 18 9"></polyline></svg>
           </div>
         </div>`}
-        ${S.playlistsExpanded || rail ? S.playlists.map(pl => rail ? `
+        ${S.playlistsExpanded || rail ? visiblePlaylists.map(pl => rail ? `
           <div class="plitem ${v.kind === 'playlist' && v.playlist.id === pl.id ? 'active' : ''}" title="${esc(pl.name)}" style="justify-content:center;padding:6px 0" onclick='UI.openPlaylist(${jsArg({ id: pl.id, name: pl.name })})'>
             <span style="width:28px;height:28px;border-radius:50%;background:oklch(30% 0.14 340);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;color:#fff;flex-shrink:0">${esc((pl.name || '?')[0].toUpperCase())}</span>
           </div>` : `
           <div class="plitem ${v.kind === 'playlist' && v.playlist.id === pl.id ? 'active' : ''}" onclick='UI.openPlaylist(${jsArg({ id: pl.id, name: pl.name })})'>
-            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(pl.name)}</span>
+            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(pl.name)}${pl.owner !== S.auth.u ? ' <span style=\"color:oklch(55% 0.02 320);font-weight:400\">(shared)</span>' : ''}</span>
             <span style="font-size:11px;color:oklch(55% 0.02 320);flex-shrink:0">${pl.songCount || 0}</span>
           </div>`).join('') || (rail ? '' : '<div style="padding:4px 20px;font-size:12.5px;color:oklch(50% 0.02 320)">No playlists yet</div>') : ''}
       </div>
@@ -830,6 +846,7 @@ function render() {
       </div>
 
       ${S.queueOpen ? `
+      <div style="position:fixed;top:56px;bottom:${playerH}px;left:0;right:0;z-index:21" onclick="UI.toggleQueue()"></div>
       <div style="position:fixed;right:0;top:56px;bottom:${playerH}px;width:${phone ? '100%' : '340px'};z-index:22;background:oklch(17% 0.03 325 / 0.5);backdrop-filter:blur(28px) saturate(1.5);-webkit-backdrop-filter:blur(28px) saturate(1.5);border-left:1px solid oklch(50% 0.03 320 / 0.18);overflow-y:auto;padding:14px 0">
         <div style="display:flex;align-items:center;justify-content:space-between;padding:0 18px 10px">
           <div style="font-size:16px;font-weight:800;color:#fff">Queue</div>
@@ -851,6 +868,7 @@ function render() {
         </div>`).join('') : '<div style="padding:10px 18px;font-size:13px;color:oklch(60% 0.02 320)">Queue is empty — play something.</div>'}
       </div>` : ''}
       ${S.lyricsOpen ? `
+      <div style="position:fixed;top:56px;bottom:${playerH}px;left:0;right:0;z-index:21" onclick="UI.toggleLyrics()"></div>
       <div style="position:fixed;right:0;top:56px;bottom:${playerH}px;width:${phone ? '100%' : '400px'};z-index:22;background:oklch(17% 0.03 325 / 0.5);backdrop-filter:blur(28px) saturate(1.5);-webkit-backdrop-filter:blur(28px) saturate(1.5);border-left:1px solid oklch(50% 0.03 320 / 0.18);overflow-y:auto;padding:14px 0">
         <div style="display:flex;align-items:center;justify-content:space-between;padding:0 18px 10px">
           <div style="font-size:16px;font-weight:800;color:#fff">Lyrics</div>
@@ -1025,7 +1043,9 @@ function menuHtml() {
     items += `<div class="ctxrow" onclick="UI.openYouTube(${m.i})">Open on YouTube</div>`;
     items += `<a class="ctxrow" style="display:block;color:inherit;text-decoration:none" href="${esc((s.src === 'Spotify' && s.link) ? s.link : 'https://open.spotify.com/search/' + encodeURIComponent((s.artist || '') + ' ' + s.title))}" target="_blank" rel="noopener" onclick="UI.closeMenu()">Open on Spotify</a>`;
   } else if (m.kind === 'playlist') {
+    const plMeta = S.playlists.find(p => p.id === S.view.playlist.id) || {};
     items += `<div class="ctxrow" onclick="UI.openRenamePlaylist()">Rename</div>`;
+    items += `<div class="ctxrow" onclick="UI.togglePlaylistPublic()">${plMeta.public ? 'Make private' : 'Make public'}</div>`;
     items += `<div class="ctxrow" style="color:oklch(72% 0.14 20)" onclick="UI.openDeletePlaylist()">Delete playlist</div>`;
   } else if (m.kind === 'radio') {
     const r = S.items[m.i];
@@ -1039,6 +1059,51 @@ function menuHtml() {
 }
 function modalHtml() {
   const m = S.modal;
+  if (m.type === 'create') {
+    const tab = m.tab || 'new';
+    const inputStyle = "width:100%;background:oklch(20% 0.03 320 / 0.7);border:1px solid oklch(30% 0.04 330 / 0.6);border-radius:10px;padding:11px 13px;color:#fff;font-size:14px;outline:none;margin-bottom:10px";
+    const tabBtn = (id, label) => `<button onclick="UI.setModalTab('${id}')" style="flex:1;padding:9px 0;font-size:12.5px;font-weight:700;border:none;background:transparent;color:${tab === id ? '#fff' : 'oklch(60% 0.02 320)'};border-bottom:2px solid ${tab === id ? 'oklch(60% 0.2 340)' : 'transparent'};cursor:pointer">${label}</button>`;
+    const isPublic = !!m.public;
+    const newTabBody = `
+      <input id="sf-modal-input" placeholder="Playlist name" onkeydown="if(event.key==='Enter')UI.confirmModal()" style="${inputStyle}" />
+      <div style="display:flex;align-items:center;gap:10px;margin:2px 0 18px">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="${isPublic ? 'oklch(50% 0.02 320)' : '#fff'}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12c1-3 4-5 9-5s8 2 9 5"></path><circle cx="7" cy="14" r="3"></circle><circle cx="17" cy="14" r="3"></circle><line x1="10" y1="14" x2="14" y2="14"></line></svg>
+        <div onclick="UI.toggleModalPublic()" style="width:42px;height:24px;border-radius:12px;background:${isPublic ? 'oklch(55% 0.18 150)' : 'oklch(30% 0.03 320)'};position:relative;cursor:pointer;transition:background .15s;flex-shrink:0">
+          <div style="width:18px;height:18px;border-radius:50%;background:#fff;position:absolute;top:3px;left:${isPublic ? '21px' : '3px'};transition:left .15s"></div>
+        </div>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="${isPublic ? '#fff' : 'oklch(50% 0.02 320)'}" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"></circle><line x1="3" y1="12" x2="21" y2="12"></line><path d="M12 3a14 14 0 0 1 0 18a14 14 0 0 1 0-18"></path></svg>
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:10px">
+        <button onclick="UI.closeModal()" style="background:transparent;border:1px solid oklch(35% 0.03 320);color:#fff;padding:9px 18px;border-radius:18px;font-weight:700;font-size:13px;cursor:pointer">Cancel</button>
+        <button onclick="UI.confirmModal()" style="background:oklch(60% 0.2 340);border:none;color:#fff;padding:9px 18px;border-radius:18px;font-weight:700;font-size:13px;cursor:pointer">Create</button>
+      </div>`;
+    const others = S.playlists.filter(p => p.owner !== S.auth.u && p.public);
+    const shown = loadShownPublicIds();
+    const existingTabBody = (others.length ? `
+      <div style="max-height:280px;overflow-y:auto;margin-bottom:14px">
+        ${others.map(p => `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:9px 2px">
+          <div style="min-width:0">
+            <div style="font-size:13.5px;font-weight:600;color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(p.name)}</div>
+            <div style="font-size:11.5px;color:oklch(60% 0.02 320)">by ${esc(p.owner)} · ${p.songCount || 0} songs</div>
+          </div>
+          <div onclick='UI.togglePublicPlaylistShown(${jsArg(p.id)})' style="width:38px;height:22px;border-radius:11px;background:${shown.has(p.id) ? 'oklch(55% 0.18 150)' : 'oklch(30% 0.03 320)'};position:relative;cursor:pointer;flex-shrink:0;transition:background .15s">
+            <div style="width:16px;height:16px;border-radius:50%;background:#fff;position:absolute;top:3px;left:${shown.has(p.id) ? '19px' : '3px'};transition:left .15s"></div>
+          </div>
+        </div>`).join('')}
+      </div>
+      <div style="font-size:11.5px;color:oklch(55% 0.02 320);margin-bottom:14px">Turn one on to add it to your sidebar.</div>`
+      : `<div style="font-size:13px;color:oklch(60% 0.02 320);padding:16px 2px 20px">No public playlists from other users yet.</div>`) +
+      `<div style="display:flex;justify-content:flex-end"><button onclick="UI.closeModal()" style="background:transparent;border:1px solid oklch(35% 0.03 320);color:#fff;padding:9px 18px;border-radius:18px;font-weight:700;font-size:13px;cursor:pointer">Close</button></div>`;
+    return `
+    <div style="position:fixed;inset:0;z-index:70;background:rgba(0,0,0,0.6);display:flex;align-items:center;justify-content:center" onclick="UI.closeModal()">
+      <div style="width:min(360px,90vw);background:oklch(14% 0.04 328);border:1px solid oklch(30% 0.05 330);border-radius:14px;padding:22px;box-shadow:0 24px 70px rgba(0,0,0,0.6)" onclick="event.stopPropagation()">
+        <div style="font-size:17px;font-weight:800;color:#fff;margin-bottom:14px">Playlists</div>
+        <div style="display:flex;border-bottom:1px solid oklch(28% 0.04 330);margin-bottom:16px">${tabBtn('new', 'New')}${tabBtn('existing', 'Existing')}</div>
+        ${tab === 'new' ? newTabBody : existingTabBody}
+      </div>
+    </div>`;
+  }
   if (m.type === 'coverCrop') {
     const cs = S.cropState || { scale: 1 };
     return `
@@ -1068,8 +1133,8 @@ function modalHtml() {
   const danger = m.type === 'deletePl' || m.type === 'radioDelete';
   const confirmLabel = danger ? 'Delete' : (m.type === 'rename' || m.type === 'radioEdit') ? 'Save' : 'Create';
   let body;
-  if (m.type === 'create' || m.type === 'rename') {
-    body = `<input id="sf-modal-input" value="${m.type === 'rename' && S.view.playlist ? esc(S.view.playlist.name) : ''}" placeholder="Playlist name" onkeydown="if(event.key==='Enter')UI.confirmModal()" style="${inputStyle};margin-bottom:16px" />`;
+  if (m.type === 'rename') {
+    body = `<input id="sf-modal-input" value="${S.view.playlist ? esc(S.view.playlist.name) : ''}" placeholder="Playlist name" onkeydown="if(event.key==='Enter')UI.confirmModal()" style="${inputStyle};margin-bottom:16px" />`;
   } else if (m.type === 'radioCreate' || m.type === 'radioEdit') {
     const st = m.station || {};
     body = `
@@ -1218,26 +1283,30 @@ function renderView(phone) {
     const total = songs.reduce((t, s) => t + (s.duration || 0), 0);
     const title = v.kind === 'liked' ? 'Liked Songs' : v.playlist.name;
     const plMeta = v.kind === 'playlist' ? (S.playlists.find(p => p.id === v.playlist.id) || v.playlist) : null;
+    const coverSize = phone ? 150 : 200;
     const coverBox = v.kind === 'playlist' ? `
-        <div class="cover-edit" style="width:84px;height:84px;border-radius:10px;overflow:hidden;background:oklch(14% 0.03 325);box-shadow:0 10px 28px rgba(0,0,0,.5);flex-shrink:0;position:relative;cursor:pointer" onclick='UI.pickCover("playlist", ${jsArg(v.playlist.id)})' title="Change cover">
-          <img src="${customCover('playlist', v.playlist.id) || coverUrl((plMeta && plMeta.coverArt) || v.playlist.id, 200)}" style="width:100%;height:100%;object-fit:cover" onerror="this.style.display='none'">
+        <div class="cover-edit" style="width:${coverSize}px;height:${coverSize}px;border-radius:10px;overflow:hidden;background:oklch(14% 0.03 325);box-shadow:0 14px 40px rgba(0,0,0,.55);position:relative;cursor:pointer;margin-bottom:16px" onclick='UI.pickCover("playlist", ${jsArg(v.playlist.id)})' title="Change cover">
+          <img src="${customCover('playlist', v.playlist.id) || coverUrl((plMeta && plMeta.coverArt) || v.playlist.id, 400)}" style="width:100%;height:100%;object-fit:cover" onerror="this.style.display='none'">
           <div class="cover-edit-hint" style="position:absolute;inset:0;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;opacity:0;transition:opacity .15s">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>
           </div>
         </div>` : '';
+    const metaLine = v.kind === 'playlist'
+      ? [plMeta && plMeta.owner ? esc(plMeta.owner) : '', plMeta && plMeta.public ? 'Public' : 'Private', `${songs.length} song${songs.length === 1 ? '' : 's'}`, `${Math.round(total / 60)} min`].filter(Boolean).join(' · ')
+      : `${songs.length} song${songs.length === 1 ? '' : 's'} · ${Math.round(total / 60)} min`;
     const hero = `
-      <div style="display:flex;align-items:center;gap:18px;margin:4px 0 18px;flex-wrap:wrap">
+      <div style="margin:4px 0 18px">
         ${coverBox}
-        <button class="bigplay" onclick="UI.playCtx(0)" style="${songs.length ? '' : 'opacity:.35;pointer-events:none'}"><svg width="20" height="20" viewBox="0 0 24 24" fill="#fff" style="margin-left:2px"><polygon points="5 3 21 12 5 21 5 3"></polygon></svg></button>
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="oklch(75% 0.02 320)" stroke-width="2" stroke-linecap="round" style="cursor:pointer;${songs.length ? '' : 'opacity:.35;pointer-events:none'}" onclick="UI.playCtxShuffled()">${ICONS.shuffle.replace(/<svg[^>]*>|<\/svg>/g, '')}</svg>
-        ${v.kind === 'playlist' ? `
-        <button class="iconbtn" style="padding:4px" aria-label="Playlist options" onclick="UI.plMenu(event)">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.7"></circle><circle cx="12" cy="12" r="1.7"></circle><circle cx="19" cy="12" r="1.7"></circle></svg>
-        </button>` : ''}
-        <div>
-          <div style="font-size:22px;font-weight:800;color:#fff">${esc(title)}</div>
-          <div style="font-size:12.5px;color:oklch(68% 0.02 320);margin-top:2px">${songs.length} song${songs.length === 1 ? '' : 's'} · ${Math.round(total / 60)} min</div>
+        <div style="font-size:26px;font-weight:800;color:#fff;margin-bottom:14px">${esc(title)}</div>
+        <div style="display:flex;align-items:center;gap:18px;margin-bottom:12px">
+          <button class="bigplay" onclick="UI.playCtx(0)" style="${songs.length ? '' : 'opacity:.35;pointer-events:none'}"><svg width="20" height="20" viewBox="0 0 24 24" fill="#fff" style="margin-left:2px"><polygon points="5 3 21 12 5 21 5 3"></polygon></svg></button>
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="oklch(75% 0.02 320)" stroke-width="2" stroke-linecap="round" style="cursor:pointer;${songs.length ? '' : 'opacity:.35;pointer-events:none'}" onclick="UI.playCtxShuffled()">${ICONS.shuffle.replace(/<svg[^>]*>|<\/svg>/g, '')}</svg>
+          ${v.kind === 'playlist' ? `
+          <button class="iconbtn" style="padding:4px" aria-label="Playlist options" onclick="UI.plMenu(event)">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.7"></circle><circle cx="12" cy="12" r="1.7"></circle><circle cx="19" cy="12" r="1.7"></circle></svg>
+          </button>` : ''}
         </div>
+        <div style="font-size:12.5px;color:oklch(68% 0.02 320)">${metaLine}</div>
       </div>`;
     if (!songs.length) return hero + `<div style="color:oklch(60% 0.02 320);font-size:14px;padding:8px 4px">${v.kind === 'liked' ? 'Nothing liked yet — tap the heart on a song to save it here.' : 'No songs here yet — use ⋯ on any song to add it.'}</div>`;
     return hero + songListHtml(songs, { showAlbum: true });
@@ -1549,7 +1618,15 @@ const UI = {
     try { await sub('updatePlaylist', { playlistId: plId, songIdToAdd: s.id }); await loadSidebar(); } catch (e) { console.warn(e); }
     render();
   },
-  queueNewPlaylist: (i) => { S.menu = null; S.modal = { type: 'create', addSong: S.queue[i] }; render(); const el = document.getElementById('sf-modal-input'); if (el) el.focus(); },
+  queueNewPlaylist: (i) => { S.menu = null; S.modal = { type: 'create', addSong: S.queue[i], public: false }; render(); const el = document.getElementById('sf-modal-input'); if (el) el.focus(); },
+  toggleModalPublic: () => { if (S.modal) S.modal.public = !S.modal.public; render(); },
+  setModalTab: (tab) => { if (S.modal) S.modal.tab = tab; render(); },
+  togglePublicPlaylistShown: (id) => {
+    const shown = loadShownPublicIds();
+    if (shown.has(id)) shown.delete(id); else shown.add(id);
+    saveShownPublicIds(shown);
+    render();
+  },
   removeFromQueue: (i) => {
     S.menu = null;
     if (i < 0 || i >= S.queue.length) { render(); return; }
@@ -1677,9 +1754,21 @@ const UI = {
     try { await sub('updatePlaylist', { playlistId: S.view.playlist.id, songIndexToRemove: i }); await loadSidebar(); } catch (e) { console.warn(e); }
     loadView();
   },
-  openNewPlaylist: (addIdx) => { S.menu = null; S.modal = { type: 'create', addIdx }; render(); const el = document.getElementById('sf-modal-input'); if (el) el.focus(); },
+  openNewPlaylist: (addIdx) => { S.menu = null; S.modal = { type: 'create', addIdx, public: false, tab: 'new' }; render(); const el = document.getElementById('sf-modal-input'); if (el) el.focus(); },
   openRenamePlaylist: () => { S.menu = null; S.modal = { type: 'rename' }; render(); const el = document.getElementById('sf-modal-input'); if (el) el.focus(); },
   openDeletePlaylist: () => { S.menu = null; S.modal = { type: 'deletePl' }; render(); },
+  togglePlaylistPublic: async () => {
+    S.menu = null;
+    const pl = S.playlists.find(p => p.id === S.view.playlist.id);
+    if (!pl) return;
+    const next = !pl.public;
+    try {
+      await sub('updatePlaylist', { playlistId: pl.id, public: next });
+      await loadSidebar();
+      toast(next ? 'Playlist is now public' : 'Playlist is now private');
+    } catch (e) { toast('Could not change visibility'); }
+    render();
+  },
   openNewRadio: () => { S.modal = { type: 'radioCreate', station: null }; render(); const el = document.getElementById('sf-modal-input'); if (el) el.focus(); },
   openEditRadio: (i) => { const r = S.items[i]; S.menu = null; S.modal = { type: 'radioEdit', station: r }; render(); const el = document.getElementById('sf-modal-input'); if (el) el.focus(); },
   openDeleteRadio: (i) => { const r = S.items[i]; S.menu = null; S.modal = { type: 'radioDelete', station: r }; render(); },
@@ -1692,10 +1781,15 @@ const UI = {
         if (!name) return;
         await sub('createPlaylist', { name });
         await loadSidebar();
-        const addSong = m.addSong || (m.addIdx != null ? S.ctx[m.addIdx] : null);
-        if (addSong && addSong.id) {
-          const created = S.playlists.find(p => p.name === name);
-          if (created) { await sub('updatePlaylist', { playlistId: created.id, songIdToAdd: addSong.id }); await loadSidebar(); }
+        const created = S.playlists.find(p => p.name === name);
+        if (created) {
+          // Subsonic's createPlaylist has no public/private param, so the
+          // modal's toggle is applied via a follow-up updatePlaylist call.
+          const params = { playlistId: created.id, public: !!m.public };
+          const addSong = m.addSong || (m.addIdx != null ? S.ctx[m.addIdx] : null);
+          if (addSong && addSong.id) params.songIdToAdd = addSong.id;
+          await sub('updatePlaylist', params).catch(() => {});
+          await loadSidebar();
         }
       } else if (m.type === 'rename') {
         const name = (document.getElementById('sf-modal-input').value || '').trim();
