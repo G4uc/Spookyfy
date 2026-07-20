@@ -50,6 +50,11 @@
   .chip.on { background:oklch(55% 0.18 340);border-color:oklch(55% 0.18 340);color:#fff; }
   .iconbtn { background:none;border:none;color:oklch(80% 0.02 320);cursor:pointer;padding:8px;display:flex; }
   .shelf { display:flex;gap:18px;overflow-x:auto;padding:4px 2px 14px; }
+  .qgrid { display:grid;grid-template-columns:repeat(auto-fill, minmax(220px, 1fr));gap:10px;padding:2px 2px 14px; }
+  .qtile { display:flex;align-items:center;gap:12px;background:oklch(22% 0.03 325 / 0.55);border-radius:6px;overflow:hidden;cursor:pointer;transition:background-color .15s; }
+  .qtile:hover { background:oklch(28% 0.05 330 / 0.7); }
+  .qtile .qtile-art { width:54px;height:54px;flex-shrink:0;background:oklch(30% 0.14 340); }
+  .qtile .qtile-name { font-size:14px;font-weight:700;color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-right:10px; }
   .bigplay { width:54px;height:54px;border-radius:50%;background:oklch(60% 0.2 340);border:none;display:flex;align-items:center;justify-content:center;cursor:pointer;box-shadow:0 8px 24px rgba(0,0,0,.45);transition:transform .12s; }
   .bigplay:hover { transform:scale(1.06); }
   .sectitle { font-size:19px;font-weight:800;color:#fff;margin:18px 0 12px; }
@@ -73,7 +78,7 @@ const S = {
   searchRes: null, searchReturn: null, webRes: null, webLoading: false, dzExtra: [], dzShown: false, spotifyStatus: 'ok',
   q: '', activeGenres: [],
   accountOpen: false, albumsExpanded: true, playlistsExpanded: true,
-  sidebarOpen: false, sidebarCollapsed: false, queueOpen: false,
+  sidebarOpen: false, sidebarCollapsed: false, queueOpen: false, nowPlayingOpen: false,
   menu: null, modal: null,
   bioExpanded: false, lyricsOpen: false, lyrics: null,
   queue: [], qi: -1, ctx: [], origQueue: null,
@@ -88,7 +93,6 @@ const NAV_MAIN = [
   { id:'home', label:'Home' },
   { id:'liked', label:'Liked Songs' },
   { id:'artists', label:'Artists' },
-  { id:'radios', label:'Radios' },
 ];
 const ALBUM_NAV = [
   { id:'all', label:'All', type:'alphabeticalByName' },
@@ -515,10 +519,11 @@ async function startRadio(id, seedSong) {
 /* ================= lyrics ================= */
 const lyricsCache = new Map();
 async function fetchLyrics(cur) {
+  const showing = () => S.lyricsOpen || S.nowPlayingOpen;
   if (!cur) { S.lyrics = null; return; }
-  if (!cur.id) { S.lyrics = { songId: null, none: true, msg: 'Live audio — no lyrics.' }; if (S.lyricsOpen) render(); return; }
-  if (lyricsCache.has(cur.id)) { S.lyrics = lyricsCache.get(cur.id); if (S.lyricsOpen) render(); return; }
-  if (S.lyricsOpen) { S.lyrics = { songId: cur.id, loading: true }; render(); }
+  if (!cur.id) { S.lyrics = { songId: null, none: true, msg: 'Live audio — no lyrics.' }; if (showing()) render(); return; }
+  if (lyricsCache.has(cur.id)) { S.lyrics = lyricsCache.get(cur.id); if (showing()) render(); return; }
+  if (showing()) { S.lyrics = { songId: cur.id, loading: true }; render(); }
   let result = { songId: cur.id, none: true, msg: 'No lyrics found for this song.' };
   try {
     const r = await sub('getLyricsBySongId', { id: cur.id });
@@ -537,11 +542,11 @@ async function fetchLyrics(cur) {
   }
   if (lyricsCache.size >= 20) lyricsCache.delete(lyricsCache.keys().next().value);
   lyricsCache.set(cur.id, result);
-  if ((S.queue[S.qi] || {}).id === cur.id) { S.lyrics = result; if (S.lyricsOpen) render(); }
+  if ((S.queue[S.qi] || {}).id === cur.id) { S.lyrics = result; if (showing()) render(); }
 }
 function updateLyricsHighlight() {
   const l = S.lyrics;
-  if (!S.lyricsOpen || !l || !l.lines) return;
+  if (!(S.lyricsOpen || S.nowPlayingOpen) || !l || !l.lines) return;
   const t = audio.currentTime * 1000;
   let idx = -1;
   for (let i = 0; i < l.lines.length; i++) { if (l.lines[i].start <= t) idx = i; else break; }
@@ -749,6 +754,7 @@ function viewLabel() {
   if (v.kind === 'liked') return 'Liked Songs';
   if (v.kind === 'search') return 'Search';
   if (v.kind === 'shares') return 'Shares';
+  if (v.kind === 'radios') return 'Radios';
   return (ALBUM_NAV.find(a => a.id === v.nav) || NAV_MAIN.find(a => a.id === v.nav) || {}).label || '';
 }
 
@@ -802,6 +808,7 @@ function render() {
         <div style="position:fixed;inset:0;z-index:29" onclick="UI.toggleAccount()"></div>
         <div style="position:absolute;top:40px;right:0;background:oklch(16% 0.05 330);border:1px solid oklch(30% 0.05 330);border-radius:10px;padding:6px;width:170px;box-shadow:0 10px 30px rgba(0,0,0,0.5);z-index:50">
           <div class="menu-row" style="padding:8px 10px;font-size:13px;border-radius:6px;color:oklch(70% 0.02 320)">${esc(S.auth.u)}</div>
+          <div class="menu-row" style="padding:8px 10px;font-size:13px;border-radius:6px;cursor:pointer" onclick="UI.toggleAccount();UI.nav('radios')">Radios</div>
           <div class="menu-row" style="padding:8px 10px;font-size:13px;border-radius:6px;cursor:pointer" onclick="UI.openShares()">Shares</div>
           <div class="menu-row" style="padding:8px 10px;font-size:13px;border-radius:6px;cursor:pointer" onclick="window.open('/app/','_blank')">Admin (Navidrome)</div>
           <div class="menu-row" style="padding:8px 10px;font-size:13px;border-radius:6px;cursor:pointer;color:oklch(70% 0.15 20)" onclick="UI.logout()">Log out</div>
@@ -809,7 +816,7 @@ function render() {
       </div>
     </div>
 
-    <div style="flex:1;display:flex;min-height:0;position:relative;z-index:1">
+    <div style="flex:1;display:flex;min-height:0;position:relative;z-index:31">
       ${overlay ? `<div id="sf-backdrop" onclick="UI.closeSidebar()" style="display:${S.sidebarOpen ? 'block' : 'none'};position:fixed;top:56px;bottom:${playerH}px;left:0;right:0;background:rgba(0,0,0,0.55);z-index:15"></div>` : ''}
 
       <div id="sf-sidebar" style="width:${overlay ? (phone ? '82%' : '270px') : (rail ? '64px' : '250px')};flex-shrink:0;background:oklch(16% 0.03 325 / 0.5);backdrop-filter:blur(28px) saturate(1.5);-webkit-backdrop-filter:blur(28px) saturate(1.5);border-right:1px solid oklch(50% 0.03 320 / 0.18);overflow-y:auto;overflow-x:hidden;padding:18px 0 90px;position:${overlay ? 'fixed' : 'relative'};top:${overlay ? '56px' : 'auto'};bottom:${overlay ? '0' : 'auto'};left:${overlay ? '0' : 'auto'};height:${overlay ? 'calc(100vh - 56px)' : 'auto'};z-index:20;transform:${overlay ? (S.sidebarOpen ? 'translateX(0)' : 'translateX(-105%)') : 'none'};transition:transform .25s ease;box-shadow:${overlay && S.sidebarOpen ? '10px 0 40px rgba(0,0,0,0.5)' : 'none'}">
@@ -875,8 +882,8 @@ function render() {
       </div>
 
       ${S.queueOpen ? `
-      <div style="position:fixed;top:56px;bottom:${playerH}px;left:0;right:0;z-index:21" onclick="UI.toggleQueue()"></div>
-      <div style="position:fixed;right:0;top:56px;bottom:${playerH}px;width:${phone ? '100%' : '340px'};z-index:22;background:oklch(17% 0.03 325 / 0.5);backdrop-filter:blur(28px) saturate(1.5);-webkit-backdrop-filter:blur(28px) saturate(1.5);border-left:1px solid oklch(50% 0.03 320 / 0.18);overflow-y:auto;padding:14px 0">
+      <div style="position:fixed;top:56px;bottom:${playerH}px;left:0;right:0;z-index:${S.nowPlayingOpen ? 36 : 21}" onclick="UI.toggleQueue()"></div>
+      <div style="position:fixed;right:0;top:56px;bottom:${playerH}px;width:${phone ? '100%' : '340px'};z-index:${S.nowPlayingOpen ? 37 : 22};background:oklch(17% 0.03 325 / 0.5);backdrop-filter:blur(28px) saturate(1.5);-webkit-backdrop-filter:blur(28px) saturate(1.5);border-left:1px solid oklch(50% 0.03 320 / 0.18);overflow-y:auto;padding:14px 0">
         <div style="display:flex;align-items:center;justify-content:space-between;padding:0 18px 10px">
           <div style="font-size:16px;font-weight:800;color:#fff">Queue</div>
           <button class="iconbtn" style="padding:4px" onclick="UI.toggleQueue()"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="6" y1="6" x2="18" y2="18"></line><line x1="18" y1="6" x2="6" y2="18"></line></svg></button>
@@ -905,6 +912,7 @@ function render() {
         </div>
         ${lyricsBodyHtml()}
       </div>` : ''}
+      ${S.nowPlayingOpen ? nowPlayingHtml() : ''}
       ${S.menu ? menuHtml() : ''}
       ${S.modal ? modalHtml() : ''}
     </div>
@@ -1011,6 +1019,13 @@ function playlistCardHtml(pl, w, accent) {
         <div style="font-weight:700;font-size:14px;color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(pl.name)}</div>
         <div style="font-size:13px;color:oklch(68% 0.02 320);margin-top:3px">${pl.songCount || 0} songs</div>
       </div>
+    </div>`;
+}
+function quickTileHtml(item) {
+  return `
+    <div class="qtile" onclick='${item.onclick}'>
+      <div class="qtile-art">${item.art}</div>
+      <div class="qtile-name">${esc(item.name)}</div>
     </div>`;
 }
 function menuHtml() {
@@ -1222,6 +1237,19 @@ function renderView(phone) {
     const hist = S.history || [];
     const madeFor = S.playlists.filter(pl => /daily jams|weekly jams|weekly exploration|discover/i.test(pl.name || ''));
     const ownPls = S.playlists.filter(pl => !madeFor.includes(pl));
+    // Quick-access grid: the handful of things you'd resume in one tap,
+    // Spotify-home style — Liked Songs plus your playlists — above the
+    // fuller shelves below rather than instead of them.
+    const quickItems = [{
+      name: 'Liked Songs',
+      art: `<div style="width:100%;height:100%;background:linear-gradient(135deg, oklch(55% 0.16 280), oklch(68% 0.2 340));display:flex;align-items:center;justify-content:center"><svg width="24" height="24" viewBox="0 0 24 24" fill="#fff"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.6l-1-1a5.5 5.5 0 0 0-7.8 7.8l1 1L12 21l7.8-7.6 1-1a5.5 5.5 0 0 0 0-7.8z"></path></svg></div>`,
+      onclick: 'UI.nav("liked")',
+    }].concat(madeFor.concat(ownPls).slice(0, 7).map(pl => ({
+      name: pl.name,
+      art: `<img src="${esc(customCover('playlist', pl.id) || coverUrl(pl.coverArt || pl.id, 120))}" style="width:100%;height:100%;object-fit:cover" onerror="this.style.display='none'">`,
+      onclick: `UI.openPlaylist(${jsArg({ id: pl.id, name: pl.name })})`,
+    })));
+    const quickGridHtml = `<div class="qgrid">${quickItems.map(quickTileHtml).join('')}</div>`;
     const madeForHtml = madeFor.length ? `<div class="sectitle">Made for you</div><div class="shelf">${madeFor.map(pl => playlistCardHtml(pl, cardW, true)).join('')}</div>` : '';
     const ml = S.home.moreLike;
     const mlHtml = ml ? `<div class="sectitle">More like ${esc(ml.artist)}</div><div style="display:flex;flex-direction:column;gap:2px">` + ml.songs.slice(0, 8).map((s, i) => `
@@ -1237,7 +1265,8 @@ function renderView(phone) {
     const plHtml = ownPls.length ? `<div class="sectitle">Your playlists</div><div class="shelf">${ownPls.map(pl => playlistCardHtml(pl, cardW)).join('')}</div>` : '';
     const any = hist.length || S.playlists.length || ml || S.home.recent.length || S.home.newest.length || S.home.starred.length;
     if (!any) return '<div style="color:oklch(60% 0.02 320);font-size:14px;padding:20px 4px">Nothing here yet. Drop music into the library and it will appear.</div>';
-    return madeForHtml
+    return quickGridHtml
+      + madeForHtml
       + mlHtml
       + histHtml
       + plHtml
@@ -1503,15 +1532,15 @@ function updatePlayerBar() {
   const favOn = cur && S.favSongIds.has(cur.id);
   const repColor = S.repeatMode !== 'off' ? 'oklch(65% 0.2 340)' : 'oklch(75% 0.02 320)';
   el.innerHTML = `
-    <div style="display:flex;align-items:center;gap:12px;width:${phone ? 'auto' : '260px'};min-width:0;flex-shrink:0">
+    <div style="display:flex;align-items:center;gap:12px;width:${phone ? 'auto' : '260px'};min-width:0;flex-shrink:0;${phone && cur ? 'cursor:pointer' : ''}" ${phone && cur ? `onclick="UI.openNowPlaying()"` : ''}>
       <div style="width:${artSize}px;height:${artSize}px;border-radius:6px;background:oklch(20% 0.05 330);flex-shrink:0;overflow:hidden">
         ${cur && cur.coverOverride ? `<img src="${esc(cur.coverOverride)}" style="width:100%;height:100%;object-fit:cover">` : cur && cur.coverArt ? `<img src="${coverUrl(cur.coverArt, 112)}" style="width:100%;height:100%;object-fit:cover">` : ''}
       </div>
       <div style="min-width:0">
-        <div style="font-size:13.5px;font-weight:600;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:${cur && cur.albumId ? 'pointer' : 'default'}" ${cur && cur.albumId ? `onclick='UI.openAlbum(${jsArg(cur.albumId)})'` : ''}>${cur ? esc(cur.title || cur.name) : 'Nothing playing'}</div>
-        <div style="font-size:12.5px;color:oklch(65% 0.02 320);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:${cur && cur.artistId ? 'pointer' : 'default'}" ${cur && cur.artistId ? `onclick='UI.openArtist(${jsArg({ id: cur.artistId, name: cur.artist })})'` : ''}>${cur ? esc(cur.artist || '') : 'Pick an album or song'}</div>
+        <div style="font-size:13.5px;font-weight:600;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:${cur && cur.albumId && !phone ? 'pointer' : 'default'}" ${cur && cur.albumId && !phone ? `onclick='event.stopPropagation();UI.openAlbum(${jsArg(cur.albumId)})'` : ''}>${cur ? esc(cur.title || cur.name) : 'Nothing playing'}</div>
+        <div style="font-size:12.5px;color:oklch(65% 0.02 320);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:${cur && cur.artistId && !phone ? 'pointer' : 'default'}" ${cur && cur.artistId && !phone ? `onclick='event.stopPropagation();UI.openArtist(${jsArg({ id: cur.artistId, name: cur.artist })})'` : ''}>${cur ? esc(cur.artist || '') : 'Pick an album or song'}</div>
       </div>
-      ${cur && cur.id ? `<svg width="16" height="16" viewBox="0 0 24 24" fill="${favOn ? 'oklch(62% 0.2 340)' : 'none'}" stroke="oklch(75% 0.02 320)" stroke-width="1.6" style="cursor:pointer;flex-shrink:0" onclick='UI.favSong(${jsArg(cur.id)})'><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.6l-1-1a5.5 5.5 0 0 0-7.8 7.8l1 1L12 21l7.8-7.6 1-1a5.5 5.5 0 0 0 0-7.8z"></path></svg>` : ''}
+      ${cur && cur.id ? `<svg width="16" height="16" viewBox="0 0 24 24" fill="${favOn ? 'oklch(62% 0.2 340)' : 'none'}" stroke="oklch(75% 0.02 320)" stroke-width="1.6" style="cursor:pointer;flex-shrink:0" onclick='event.stopPropagation();UI.favSong(${jsArg(cur.id)})'><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.6l-1-1a5.5 5.5 0 0 0-7.8 7.8l1 1L12 21l7.8-7.6 1-1a5.5 5.5 0 0 0 0-7.8z"></path></svg>` : ''}
     </div>
     <div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:6px;max-width:640px;margin:0 auto;min-width:0">
       <div style="display:flex;align-items:center;gap:${phone ? '16px' : '22px'}">
@@ -1549,6 +1578,90 @@ function updatePlayerBar() {
         <input type="range" min="0" max="100" value="${S.muted ? 0 : S.volume}" oninput="UI.setVolume(this.value)" onpointerdown="UI.barDragStart()" style="width:100%;position:relative;z-index:2" />
       </div>
     </div>`;
+  updateNowPlayingBar();
+}
+
+// Full-screen "Now Playing" view (phone mini-player tap target) has its own
+// progress/play-pause elements that need the same per-tick refresh as the
+// mini player, without a full render() on every timeupdate tick.
+function updateNowPlayingBar() {
+  if (!S.nowPlayingOpen || barDrag) return;
+  const fill = document.getElementById('sf-np-prog-fill');
+  if (fill) fill.style.width = S.progress + '%';
+  const el = document.getElementById('sf-np-elapsed'); if (el) el.textContent = fmt(S.elapsed);
+  const dur = document.getElementById('sf-np-duration'); if (dur) dur.textContent = fmt(S.duration);
+  const btn = document.getElementById('sf-np-playbtn');
+  if (btn) btn.innerHTML = S.isPlaying
+    ? '<svg width="20" height="20" viewBox="0 0 24 24" fill="oklch(15% 0.02 320)"><rect x="6" y="4" width="4" height="16"></rect><rect x="14" y="4" width="4" height="16"></rect></svg>'
+    : '<svg width="20" height="20" viewBox="0 0 24 24" fill="oklch(15% 0.02 320)" style="margin-left:3px"><polygon points="5 3 21 12 5 21 5 3"></polygon></svg>';
+}
+
+function nowPlayingHtml() {
+  const cur = S.queue[S.qi];
+  if (!cur) return '';
+  const favOn = cur.id && S.favSongIds.has(cur.id);
+  const repColor = S.repeatMode !== 'off' ? 'oklch(70% 0.2 340)' : '#fff';
+  const artUrl = cur.coverOverride || (cur.coverArt ? coverUrl(cur.coverArt, 600) : '');
+  return `
+  <div style="position:fixed;inset:0;z-index:35;background:linear-gradient(180deg, oklch(22% 0.09 335), oklch(9% 0.03 325) 55%);display:flex;flex-direction:column;overflow-y:auto">
+    <div style="display:flex;align-items:center;justify-content:space-between;padding:18px 18px 6px;flex-shrink:0">
+      <button class="iconbtn" style="padding:6px" aria-label="Close" onclick="UI.closeNowPlaying()">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+      </button>
+      <div style="text-align:center;min-width:0;padding:0 10px">
+        <div style="font-size:10.5px;font-weight:700;letter-spacing:1px;color:oklch(70% 0.02 320);text-transform:uppercase">${cur.viaAutoplay ? 'Autoplay' : 'Now Playing'}</div>
+        <div style="font-size:12.5px;font-weight:600;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:220px">${esc(cur.album || cur.artist || '')}</div>
+      </div>
+      <button class="iconbtn" style="padding:6px" aria-label="More" onclick="UI.queueMenu(${S.qi}, event)">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.7"></circle><circle cx="12" cy="12" r="1.7"></circle><circle cx="19" cy="12" r="1.7"></circle></svg>
+      </button>
+    </div>
+    <div style="padding:20px 28px 10px;display:flex;justify-content:center">
+      <div style="width:min(320px, 78vw);aspect-ratio:1;border-radius:10px;overflow:hidden;background:oklch(24% 0.06 330);box-shadow:0 20px 60px rgba(0,0,0,.5);flex-shrink:0">
+        ${artUrl ? `<img src="${esc(artUrl)}" style="width:100%;height:100%;object-fit:cover">` : ''}
+      </div>
+    </div>
+    <div style="padding:14px 28px 0;display:flex;align-items:center;gap:14px">
+      <div style="flex:1;min-width:0">
+        <div style="font-size:21px;font-weight:800;color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:${cur.albumId ? 'pointer' : 'default'}" ${cur.albumId ? `onclick='UI.closeNowPlaying();UI.openAlbum(${jsArg(cur.albumId)})'` : ''}>${esc(cur.title || cur.name || '')}</div>
+        <div style="font-size:14.5px;color:oklch(70% 0.02 320);margin-top:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:${cur.artistId ? 'pointer' : 'default'}" ${cur.artistId ? `onclick='UI.closeNowPlaying();UI.openArtist(${jsArg({ id: cur.artistId, name: cur.artist })})'` : ''}>${esc(cur.artist || '')}</div>
+      </div>
+      ${cur.id ? `<svg width="22" height="22" viewBox="0 0 24 24" fill="${favOn ? 'oklch(62% 0.2 340)' : 'none'}" stroke="${favOn ? 'oklch(62% 0.2 340)' : '#fff'}" stroke-width="1.8" style="cursor:pointer;flex-shrink:0" onclick='UI.favSong(${jsArg(cur.id)})'><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.6l-1-1a5.5 5.5 0 0 0-7.8 7.8l1 1L12 21l7.8-7.6 1-1a5.5 5.5 0 0 0 0-7.8z"></path></svg>` : ''}
+    </div>
+    <div style="padding:22px 28px 0">
+      <div class="prog" style="position:relative;height:4px;display:flex;align-items:center">
+        <div style="position:absolute;width:100%;height:4px;border-radius:2px;background:oklch(35% 0.03 320)"></div>
+        <div id="sf-np-prog-fill" style="position:absolute;height:4px;border-radius:2px;background:#fff;width:${S.progress}%"></div>
+        <input type="range" min="0" max="100" value="${S.progress}" oninput="UI.seek(this.value)" onpointerdown="UI.barDragStart()" style="width:100%;position:relative;z-index:2" />
+      </div>
+      <div style="display:flex;justify-content:space-between;margin-top:6px">
+        <span id="sf-np-elapsed" style="font-size:11.5px;color:oklch(70% 0.02 320)">${fmt(S.elapsed)}</span>
+        <span id="sf-np-duration" style="font-size:11.5px;color:oklch(70% 0.02 320)">${fmt(S.duration)}</span>
+      </div>
+    </div>
+    <div style="display:flex;align-items:center;justify-content:center;gap:26px;padding:22px 20px 8px">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="color:${S.shuffleOn ? 'oklch(70% 0.2 340)' : '#fff'};cursor:pointer" onclick="UI.toggleShuffle()">${ICONS.shuffle.replace(/<svg[^>]*>|<\/svg>/g, '')}</svg>
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="#fff" style="cursor:pointer" onclick="UI.prev()"><polygon points="19 20 9 12 19 4 19 20"></polygon><rect x="5" y="4" width="2" height="16"></rect></svg>
+      <div id="sf-np-playbtn" style="width:56px;height:56px;border-radius:50%;background:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0" onclick="UI.togglePlay()">
+        ${S.isPlaying
+          ? '<svg width="20" height="20" viewBox="0 0 24 24" fill="oklch(15% 0.02 320)"><rect x="6" y="4" width="4" height="16"></rect><rect x="14" y="4" width="4" height="16"></rect></svg>'
+          : '<svg width="20" height="20" viewBox="0 0 24 24" fill="oklch(15% 0.02 320)" style="margin-left:3px"><polygon points="5 3 21 12 5 21 5 3"></polygon></svg>'}
+      </div>
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="#fff" style="cursor:pointer" onclick="UI.next()"><polygon points="5 4 15 12 5 20 5 4"></polygon><rect x="17" y="4" width="2" height="16"></rect></svg>
+      <span style="position:relative;display:flex;cursor:pointer" onclick="UI.toggleRepeat()">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="${repColor}" stroke-width="2" stroke-linecap="round"><polyline points="17 1 21 5 17 9"></polyline><path d="M3 11V9a4 4 0 0 1 4-4h14"></path><polyline points="7 23 3 19 7 15"></polyline><path d="M21 13v2a4 4 0 0 1-4 4H3"></path></svg>
+        ${S.repeatMode === 'one' ? `<span style="position:absolute;top:5px;left:7.5px;font-size:9px;font-weight:800;color:${repColor}">1</span>` : ''}
+      </span>
+    </div>
+    <div style="display:flex;align-items:center;justify-content:center;gap:32px;padding:6px 20px 18px">
+      <span title="Autoplay similar music when the queue ends" style="display:flex;cursor:pointer;color:${S.autoplay ? 'oklch(70% 0.2 340)' : 'oklch(75% 0.02 320)'}" onclick="UI.toggleAutoplay()">${ICONS.infinity}</span>
+      <span title="Queue" style="display:flex;cursor:pointer;color:${S.queueOpen ? 'oklch(70% 0.2 340)' : 'oklch(75% 0.02 320)'}" onclick="UI.toggleQueue()">${ICONS.queue}</span>
+    </div>
+    <div style="flex:1;padding:6px 4px 30px;background:oklch(12% 0.03 325 / 0.35);margin-top:8px">
+      <div style="padding:16px 24px 4px;font-size:15px;font-weight:800;color:#fff">Lyrics</div>
+      ${lyricsBodyHtml()}
+    </div>
+  </div>`;
 }
 
 function renderLogin() {
@@ -1670,6 +1783,15 @@ const UI = {
     render();
   },
   seekLyric: (startMs) => { if (audio.duration) audio.currentTime = startMs / 1000; },
+  openNowPlaying: () => {
+    if (!S.queue[S.qi]) return;
+    S.nowPlayingOpen = true;
+    S.lyricsOpen = false;
+    const cur = S.queue[S.qi];
+    if (cur && (!S.lyrics || S.lyrics.songId !== cur.id)) fetchLyrics(cur);
+    render();
+  },
+  closeNowPlaying: () => { S.nowPlayingOpen = false; render(); },
   toggleBio: () => { S.bioExpanded = !S.bioExpanded; render(); },
   jumpQueue: (i) => { S.qi = i; startCurrent(); },
   queueMenu: (i, ev) => { ev.stopPropagation(); S.menu = { kind: 'queue', i, x: ev.clientX, y: ev.clientY }; render(); },
@@ -1960,7 +2082,10 @@ const UI = {
     if (s && s.localSong) playQueue([s.localSong], 0);
   },
   nav: (id) => {
-    if (NAV_MAIN.some(l => l.id === id)) go({ kind: id, nav: id });
+    // 'radios' isn't in NAV_MAIN (moved to the account menu to keep the
+    // sidebar music-focused) but is still a real top-level view, not an
+    // album filter — so it needs its own direct-kind check here too.
+    if (NAV_MAIN.some(l => l.id === id) || id === 'radios') go({ kind: id, nav: id });
     else go({ kind: 'albums', nav: id });
   },
   openPlaylist: (pl) => go({ kind: 'playlist', nav: null, playlist: pl }),
