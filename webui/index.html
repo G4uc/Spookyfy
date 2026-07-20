@@ -63,6 +63,7 @@ const S = {
   accountOpen: false, albumsExpanded: true, playlistsExpanded: true,
   sidebarOpen: false, sidebarCollapsed: false, queueOpen: false,
   menu: null, modal: null,
+  bioExpanded: false, lyricsOpen: false, lyrics: null,
   queue: [], qi: -1, ctx: [], origQueue: null,
   isPlaying: false, shuffleOn: false, repeatMode: 'off', // off | all | one
   autoplay: true,
@@ -190,10 +191,21 @@ async function loadView() {
       const r = await sub('getArtists');
       S.items = ((r.artists && r.artists.index) || []).flatMap(ix => ix.artist || []);
     } else if (v.kind === 'artist') {
-      const r = await sub('getArtist', { id: v.artist.id });
+      const [r, info] = await Promise.all([
+        sub('getArtist', { id: v.artist.id }),
+        sub('getArtistInfo2', { id: v.artist.id, count: 12 }).catch(() => null),
+      ]);
       let top = [];
       try { const t = await sub('getTopSongs', { artist: v.artist.name, count: 5 }); top = (t.topSongs && t.topSongs.song) || []; } catch (e) {}
-      S.artistDetail = { artist: { ...v.artist, ...(r.artist || {}) }, albums: (r.artist && r.artist.album) || [], topSongs: top };
+      const infoData = (info && info.artistInfo2) || null;
+      S.artistDetail = {
+        artist: { ...v.artist, ...(r.artist || {}) },
+        albums: (r.artist && r.artist.album) || [],
+        topSongs: top,
+        bio: infoData && infoData.biography ? infoData.biography.replace(/<[^>]+>/g, '').trim() : '',
+        image: (infoData && (infoData.largeImageUrl || infoData.mediumImageUrl)) || '',
+        similar: (infoData && infoData.similarArtist) || [],
+      };
     } else if (v.kind === 'liked') {
       const r = await sub('getStarred2');
       S.items = ((r.starred2 && r.starred2.song) || []);
@@ -216,7 +228,7 @@ function go(view) {
   viewStack.push(S.view);
   if (viewStack.length > 30) viewStack.shift();
   S.view = view; S.q = ''; S.searchRes = null; S.sidebarOpen = false; S.accountOpen = false;
-  S.menu = null; S.modal = null;
+  S.menu = null; S.modal = null; S.bioExpanded = false;
   render(); loadView();
 }
 
@@ -256,6 +268,7 @@ audio.addEventListener('timeupdate', () => {
     if (cur && cur.id) fetch(subUrl('scrobble', { id: cur.id, submission: 'true' })).catch(() => {});
   }
   updatePlayerBar();
+  updateLyricsHighlight();
 });
 audio.addEventListener('ended', async () => {
   if (S.repeatMode === 'one') { S.scrobbled = false; audio.currentTime = 0; audio.play().catch(() => {}); return; }
@@ -287,6 +300,7 @@ function startCurrent() {
   audio.play().catch(e => console.warn(e));
   setMediaSession(cur);
   pushHistory(cur);
+  fetchLyrics(cur);
   // pre-fetch more music while the last queued track plays, so autoplay is gapless
   if (S.autoplay && S.repeatMode === 'off' && S.qi === S.queue.length - 1 && cur.id) extendQueue();
   render();
@@ -331,6 +345,50 @@ async function startRadio(id, seedSong) {
     } catch (e) {}
   }
   toast('No similar songs yet — add a Last.fm API key on the server');
+}
+
+/* ================= lyrics ================= */
+const lyricsCache = new Map();
+async function fetchLyrics(cur) {
+  if (!cur) { S.lyrics = null; return; }
+  if (!cur.id) { S.lyrics = { songId: null, none: true, msg: 'Live audio — no lyrics.' }; if (S.lyricsOpen) render(); return; }
+  if (lyricsCache.has(cur.id)) { S.lyrics = lyricsCache.get(cur.id); if (S.lyricsOpen) render(); return; }
+  if (S.lyricsOpen) { S.lyrics = { songId: cur.id, loading: true }; render(); }
+  let result = { songId: cur.id, none: true, msg: 'No lyrics found for this song.' };
+  try {
+    const r = await sub('getLyricsBySongId', { id: cur.id });
+    const list = (r.lyricsList && r.lyricsList.structuredLyrics) || [];
+    const synced = list.find(l => l.synced) || list[0];
+    if (synced && synced.line && synced.line.length) {
+      result = { songId: cur.id, synced: !!synced.synced, lines: synced.line.map(l => ({ start: l.start || 0, value: l.value || '' })), activeIdx: -1 };
+    }
+  } catch (e) {}
+  if (result.none) {
+    try {
+      const r2 = await sub('getLyrics', { artist: cur.artist, title: cur.title });
+      const text = r2.lyrics && (typeof r2.lyrics === 'string' ? r2.lyrics : r2.lyrics.value);
+      if (text) result = { songId: cur.id, text };
+    } catch (e) {}
+  }
+  if (lyricsCache.size >= 20) lyricsCache.delete(lyricsCache.keys().next().value);
+  lyricsCache.set(cur.id, result);
+  if ((S.queue[S.qi] || {}).id === cur.id) { S.lyrics = result; if (S.lyricsOpen) render(); }
+}
+function updateLyricsHighlight() {
+  const l = S.lyrics;
+  if (!S.lyricsOpen || !l || !l.lines) return;
+  const t = audio.currentTime * 1000;
+  let idx = -1;
+  for (let i = 0; i < l.lines.length; i++) { if (l.lines[i].start <= t) idx = i; else break; }
+  if (idx === l.activeIdx) return;
+  const prevEl = document.getElementById('sf-lyr-' + l.activeIdx);
+  if (prevEl) { prevEl.style.color = 'oklch(55% 0.02 320)'; prevEl.style.fontSize = '15px'; prevEl.style.fontWeight = '500'; }
+  l.activeIdx = idx;
+  const curEl = document.getElementById('sf-lyr-' + idx);
+  if (curEl) {
+    curEl.style.color = '#fff'; curEl.style.fontSize = '19px'; curEl.style.fontWeight = '800';
+    curEl.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }
 }
 function setMediaSession(cur) {
   document.title = cur ? `${cur.title || cur.name || 'Playing'} · ${cur.artist || ''} — Spookyfi` : 'Spookyfi';
@@ -595,6 +653,8 @@ function render() {
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="oklch(60% 0.02 320)" stroke-width="2" style="position:absolute;left:14px;top:50%;transform:translateY(-50%)"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
             <input id="sf-search" placeholder="What do you want to listen to?" value="${esc(S.q)}" oninput="UI.search(this.value)" onfocus="UI.searchFocus()" style="width:100%;background:oklch(20% 0.03 320 / 0.7);border:1px solid oklch(30% 0.04 330 / 0.6);border-radius:22px;padding:11px 16px 11px 40px;color:#fff;font-size:14px;outline:none" />
           </div>
+          ${v.kind === 'radios' ? `<button class="chip" onclick="UI.openNewRadio()" style="display:flex;align-items:center;gap:6px">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>Add station</button>` : ''}
         </div>
 
         ${v.kind === 'albums' && S.genres.length ? `<div style="padding:8px 32px 8px;display:flex;gap:10px;flex-wrap:wrap">
@@ -620,6 +680,14 @@ function render() {
           </div>
           <div style="font-size:12px;color:oklch(60% 0.02 320)">${fmt(s.duration)}</div>
         </div>`).join('') : '<div style="padding:10px 18px;font-size:13px;color:oklch(60% 0.02 320)">Queue is empty — play something.</div>'}
+      </div>` : ''}
+      ${S.lyricsOpen ? `
+      <div style="position:fixed;right:0;top:56px;bottom:${playerH}px;width:${phone ? '100%' : '400px'};z-index:22;background:oklch(10% 0.03 325 / 0.97);backdrop-filter:blur(12px);border-left:1px solid oklch(25% 0.04 330 / 0.6);overflow-y:auto;padding:14px 0">
+        <div style="display:flex;align-items:center;justify-content:space-between;padding:0 18px 10px">
+          <div style="font-size:16px;font-weight:800;color:#fff">Lyrics</div>
+          <button class="iconbtn" style="padding:4px" onclick="UI.toggleLyrics()"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="6" y1="6" x2="18" y2="18"></line><line x1="18" y1="6" x2="6" y2="18"></line></svg></button>
+        </div>
+        ${lyricsBodyHtml()}
       </div>` : ''}
       ${S.menu ? menuHtml() : ''}
       ${S.modal ? modalHtml() : ''}
@@ -655,6 +723,16 @@ function artistHtml(ar, size) {
         ${ar.coverArt ? `<img src="${coverUrl(ar.coverArt, 240)}" loading="lazy" style="width:100%;height:100%;object-fit:cover" onerror="this.remove()">` : esc((ar.name || '?')[0])}
       </div>
       <div style="font-size:13.5px;font-weight:600;color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(ar.name)}</div>
+    </div>`;
+}
+function fanArtistHtml(sa, size) {
+  const clickable = !!sa.id;
+  return `
+    <div style="width:${size + 20}px;text-align:center;flex-shrink:0;${clickable ? 'cursor:pointer' : 'opacity:.55'}" ${clickable ? `onclick='UI.openArtist(${jsArg({ id: sa.id, name: sa.name })})'` : ''}>
+      <div style="width:${size}px;height:${size}px;border-radius:50%;background:oklch(30% 0.14 340);margin:0 auto 10px;display:flex;align-items:center;justify-content:center;font-size:28px;font-weight:700;color:#fff;overflow:hidden">
+        ${sa.coverArt ? `<img src="${coverUrl(sa.coverArt, 240)}" loading="lazy" style="width:100%;height:100%;object-fit:cover" onerror="this.remove()">` : esc((sa.name || '?')[0])}
+      </div>
+      <div style="font-size:13px;font-weight:600;color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(sa.name)}</div>
     </div>`;
 }
 function songRowHtml(s, i, opts) {
@@ -738,6 +816,11 @@ function menuHtml() {
   } else if (m.kind === 'playlist') {
     items += `<div class="ctxrow" onclick="UI.openRenamePlaylist()">Rename</div>`;
     items += `<div class="ctxrow" style="color:oklch(72% 0.14 20)" onclick="UI.openDeletePlaylist()">Delete playlist</div>`;
+  } else if (m.kind === 'radio') {
+    const r = S.items[m.i];
+    if (!r) return '';
+    items += `<div class="ctxrow" onclick="UI.openEditRadio(${m.i})">Edit</div>`;
+    items += `<div class="ctxrow" style="color:oklch(72% 0.14 20)" onclick="UI.openDeleteRadio(${m.i})">Delete</div>`;
   }
   return `
     <div style="position:fixed;inset:0;z-index:60" onclick="UI.closeMenu()"></div>
@@ -745,21 +828,50 @@ function menuHtml() {
 }
 function modalHtml() {
   const m = S.modal;
-  const isInput = m.type === 'create' || m.type === 'rename';
-  const title = m.type === 'create' ? 'New playlist' : m.type === 'rename' ? 'Rename playlist' : 'Delete playlist';
+  const inputStyle = "width:100%;background:oklch(20% 0.03 320 / 0.7);border:1px solid oklch(30% 0.04 330 / 0.6);border-radius:10px;padding:11px 13px;color:#fff;font-size:14px;outline:none;margin-bottom:10px";
+  const titles = {
+    create: 'New playlist', rename: 'Rename playlist', deletePl: 'Delete playlist',
+    radioCreate: 'Add radio station', radioEdit: 'Edit radio station', radioDelete: 'Delete radio station',
+  };
+  const danger = m.type === 'deletePl' || m.type === 'radioDelete';
+  const confirmLabel = danger ? 'Delete' : (m.type === 'rename' || m.type === 'radioEdit') ? 'Save' : 'Create';
+  let body;
+  if (m.type === 'create' || m.type === 'rename') {
+    body = `<input id="sf-modal-input" value="${m.type === 'rename' && S.view.playlist ? esc(S.view.playlist.name) : ''}" placeholder="Playlist name" onkeydown="if(event.key==='Enter')UI.confirmModal()" style="${inputStyle};margin-bottom:16px" />`;
+  } else if (m.type === 'radioCreate' || m.type === 'radioEdit') {
+    const st = m.station || {};
+    body = `
+      <input id="sf-modal-input" value="${esc(st.name || '')}" placeholder="Station name" onkeydown="if(event.key==='Enter')UI.confirmModal()" style="${inputStyle}" />
+      <input id="sf-modal-input2" value="${esc(st.streamUrl || '')}" placeholder="Stream URL (http://...)" onkeydown="if(event.key==='Enter')UI.confirmModal()" style="${inputStyle}" />
+      <input id="sf-modal-input3" value="${esc(st.homePageUrl || '')}" placeholder="Homepage URL (optional)" onkeydown="if(event.key==='Enter')UI.confirmModal()" style="${inputStyle};margin-bottom:16px" />`;
+  } else if (m.type === 'deletePl') {
+    body = `<div style="font-size:13.5px;color:oklch(75% 0.02 320);margin-bottom:16px">Delete “${esc(S.view.playlist ? S.view.playlist.name : '')}”? This can’t be undone.</div>`;
+  } else if (m.type === 'radioDelete') {
+    body = `<div style="font-size:13.5px;color:oklch(75% 0.02 320);margin-bottom:16px">Delete “${esc(m.station ? m.station.name : '')}”? This can’t be undone.</div>`;
+  }
   return `
   <div style="position:fixed;inset:0;z-index:70;background:rgba(0,0,0,0.6);display:flex;align-items:center;justify-content:center" onclick="UI.closeModal()">
-    <div style="width:min(340px,90vw);background:oklch(14% 0.04 328);border:1px solid oklch(30% 0.05 330);border-radius:14px;padding:22px;box-shadow:0 24px 70px rgba(0,0,0,0.6)" onclick="event.stopPropagation()">
-      <div style="font-size:17px;font-weight:800;color:#fff;margin-bottom:14px">${title}</div>
-      ${isInput
-        ? `<input id="sf-modal-input" value="${m.type === 'rename' && S.view.playlist ? esc(S.view.playlist.name) : ''}" placeholder="Playlist name" onkeydown="if(event.key==='Enter')UI.confirmModal()" style="width:100%;background:oklch(20% 0.03 320 / 0.7);border:1px solid oklch(30% 0.04 330 / 0.6);border-radius:10px;padding:11px 13px;color:#fff;font-size:14px;outline:none;margin-bottom:16px" />`
-        : `<div style="font-size:13.5px;color:oklch(75% 0.02 320);margin-bottom:16px">Delete “${esc(S.view.playlist ? S.view.playlist.name : '')}”? This can’t be undone.</div>`}
+    <div style="width:min(360px,90vw);background:oklch(14% 0.04 328);border:1px solid oklch(30% 0.05 330);border-radius:14px;padding:22px;box-shadow:0 24px 70px rgba(0,0,0,0.6)" onclick="event.stopPropagation()">
+      <div style="font-size:17px;font-weight:800;color:#fff;margin-bottom:14px">${titles[m.type] || ''}</div>
+      ${body}
       <div style="display:flex;justify-content:flex-end;gap:10px">
         <button onclick="UI.closeModal()" style="background:transparent;border:1px solid oklch(35% 0.03 320);color:#fff;padding:9px 18px;border-radius:18px;font-weight:700;font-size:13px;cursor:pointer">Cancel</button>
-        <button onclick="UI.confirmModal()" style="background:${m.type === 'deletePl' ? 'oklch(55% 0.18 25)' : 'oklch(60% 0.2 340)'};border:none;color:#fff;padding:9px 18px;border-radius:18px;font-weight:700;font-size:13px;cursor:pointer">${m.type === 'deletePl' ? 'Delete' : m.type === 'rename' ? 'Save' : 'Create'}</button>
+        <button onclick="UI.confirmModal()" style="background:${danger ? 'oklch(55% 0.18 25)' : 'oklch(60% 0.2 340)'};border:none;color:#fff;padding:9px 18px;border-radius:18px;font-weight:700;font-size:13px;cursor:pointer">${confirmLabel}</button>
       </div>
     </div>
   </div>`;
+}
+
+function lyricsBodyHtml() {
+  const l = S.lyrics;
+  if (!l) return `<div style="padding:20px 18px;color:oklch(60% 0.02 320);font-size:13.5px">Play a song to see lyrics.</div>`;
+  if (l.loading) return `<div style="padding:20px 18px;color:oklch(60% 0.02 320);font-size:13.5px">Loading lyrics…</div>`;
+  if (l.none) return `<div style="padding:20px 18px;color:oklch(60% 0.02 320);font-size:13.5px">${esc(l.msg || 'No lyrics found for this song.')}</div>`;
+  if (l.lines) {
+    return `<div style="padding:6px 18px 40px;display:flex;flex-direction:column;gap:14px">` + l.lines.map((ln, i) => `
+      <div id="sf-lyr-${i}" onclick="UI.seekLyric(${ln.start})" style="font-size:15px;font-weight:500;color:oklch(55% 0.02 320);cursor:pointer;transition:color .2s,font-size .2s;line-height:1.4">${esc(ln.value) || '&nbsp;'}</div>`).join('') + `</div>`;
+  }
+  return `<div style="padding:20px 18px;white-space:pre-line;font-size:14.5px;line-height:1.7;color:oklch(85% 0.02 320)">${esc(l.text)}</div>`;
 }
 
 function renderView(phone) {
@@ -838,10 +950,15 @@ function renderView(phone) {
     if (!S.artistDetail) return '<div style="color:oklch(60% 0.02 320);font-size:14px;padding:20px 4px">Loading…</div>';
     const ad = S.artistDetail, ar = ad.artist;
     const imgSize = phone ? 120 : 170;
+    const heroImg = ad.image || (ar.coverArt ? coverUrl(ar.coverArt, 300) : '');
+    const bioFull = ad.bio || '';
+    const BIO_CLAMP = 280;
+    const isLong = bioFull.length > BIO_CLAMP;
+    const bioShort = isLong ? bioFull.slice(0, BIO_CLAMP).replace(/\s+\S*$/, '') + '…' : bioFull;
     return `
       <div style="display:flex;gap:26px;align-items:center;flex-wrap:wrap;margin-bottom:8px">
         <div style="width:${imgSize}px;height:${imgSize}px;border-radius:50%;overflow:hidden;background:oklch(30% 0.14 340);display:flex;align-items:center;justify-content:center;font-size:48px;font-weight:800;color:#fff;box-shadow:0 14px 40px rgba(0,0,0,.5);flex-shrink:0">
-          ${ar.coverArt ? `<img src="${coverUrl(ar.coverArt, 300)}" style="width:100%;height:100%;object-fit:cover" onerror="this.remove()">` : esc((ar.name || '?')[0])}
+          ${heroImg ? `<img src="${esc(heroImg)}" style="width:100%;height:100%;object-fit:cover" onerror="this.style.display='none'">` : esc((ar.name || '?')[0])}
         </div>
         <div>
           <div style="font-size:11.5px;font-weight:700;letter-spacing:1px;color:oklch(70% 0.02 320);text-transform:uppercase">Artist</div>
@@ -852,9 +969,11 @@ function renderView(phone) {
       <div style="display:flex;align-items:center;gap:14px;margin:14px 0 6px">
         <button onclick='UI.startRadioSeed(${jsArg(ar.id)})' style="display:flex;align-items:center;gap:7px;background:transparent;border:1px solid oklch(35% 0.03 320);color:oklch(85% 0.02 320);padding:8px 16px;border-radius:18px;font-weight:700;font-size:12.5px;cursor:pointer">${ICONS.radio} Radio</button>
       </div>
+      ${bioFull ? `<div style="max-width:720px;font-size:13.5px;line-height:1.55;color:oklch(80% 0.02 320);margin:6px 0 20px;white-space:pre-line">${esc(S.bioExpanded ? bioFull : bioShort)}${isLong ? ` <span style="color:oklch(78% 0.16 330);cursor:pointer;font-weight:600" onclick="UI.toggleBio()">${S.bioExpanded ? 'less' : 'more'}</span>` : ''}</div>` : ''}
       ${ad.topSongs.length ? `<div class="sectitle">Popular</div>` + songListHtml(ad.topSongs, { numbered: true, showAlbum: true }) : ''}
       <div class="sectitle">Albums</div>
-      <div style="display:flex;flex-wrap:wrap;gap:22px">${ad.albums.map(a => cardHtml(a, cardW)).join('')}</div>`;
+      <div style="display:flex;flex-wrap:wrap;gap:22px">${ad.albums.map(a => cardHtml(a, cardW)).join('')}</div>
+      ${ad.similar.length ? `<div class="sectitle">Fans also like</div><div class="shelf">${ad.similar.map(sa => fanArtistHtml(sa, 110)).join('')}</div>` : ''}`;
   }
 
   if (v.kind === 'liked' || v.kind === 'playlist') {
@@ -880,12 +999,23 @@ function renderView(phone) {
   }
 
   if (v.kind === 'radios') {
-    if (!S.items.length) return '<div style="color:oklch(60% 0.02 320);font-size:14px;padding:20px 4px">No radio stations configured. Add them in Admin → Radios.</div>';
-    return `<div style="display:flex;flex-direction:column;gap:2px">` + S.items.map((r, i) => `
-      <div class="songrow" onclick="UI.playRadioAt(${i})">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="oklch(78% 0.16 340)" stroke-width="2"><circle cx="12" cy="14" r="4"></circle><path d="M4 14a8 8 0 0 1 16 0"></path><path d="M2 9L14 2l8 4"></path></svg>
-        <div style="font-size:14px;font-weight:600;color:#fff">${esc(r.name)}</div>
-      </div>`).join('') + `</div>`;
+    if (!S.items.length) return '<div style="color:oklch(60% 0.02 320);font-size:14px;padding:20px 4px">No radio stations yet — tap "Add station" above to create one.</div>';
+    const curStream = (S.queue[S.qi] || {}).streamOverride;
+    return `<div style="display:flex;flex-direction:column;gap:2px">` + S.items.map((r, i) => {
+      let domain = '';
+      try { domain = r.homePageUrl ? new URL(r.homePageUrl).hostname.replace(/^www\./, '') : ''; } catch (e) {}
+      return `
+      <div class="songrow ${curStream === r.streamUrl ? 'playing' : ''}" onclick="UI.playRadioAt(${i})">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="oklch(78% 0.16 340)" stroke-width="2" style="flex-shrink:0"><circle cx="12" cy="14" r="4"></circle><path d="M4 14a8 8 0 0 1 16 0"></path><path d="M2 9L14 2l8 4"></path></svg>
+        <div style="flex:1;min-width:0">
+          <div style="font-size:14px;font-weight:600;color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.name)}</div>
+          ${domain ? `<div style="font-size:12px;color:oklch(60% 0.02 320);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(domain)}</div>` : ''}
+        </div>
+        <button class="iconbtn rowmenu" style="padding:4px;flex-shrink:0" aria-label="More" onclick="UI.radioMenu(${i}, event)">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.7"></circle><circle cx="12" cy="12" r="1.7"></circle><circle cx="19" cy="12" r="1.7"></circle></svg>
+        </button>
+      </div>`;
+    }).join('') + `</div>`;
   }
 
   if (v.kind === 'shares') {
@@ -1012,8 +1142,9 @@ function updatePlayerBar() {
         <span style="font-size:11px;color:oklch(65% 0.02 320);width:34px;display:${phone ? 'none' : 'block'}">${fmt(S.duration)}</span>
       </div>
     </div>
-    <div style="display:${phone ? 'none' : 'flex'};align-items:center;gap:12px;width:215px;justify-content:flex-end;flex-shrink:0">
+    <div style="display:${phone ? 'none' : 'flex'};align-items:center;gap:12px;width:240px;justify-content:flex-end;flex-shrink:0">
       <span title="Autoplay similar music when the queue ends" style="display:flex;cursor:pointer;color:${S.autoplay ? 'oklch(65% 0.2 340)' : 'oklch(75% 0.02 320)'}" onclick="UI.toggleAutoplay()">${ICONS.infinity}</span>
+      <span title="Lyrics" style="display:flex;cursor:pointer;color:${S.lyricsOpen ? 'oklch(65% 0.2 340)' : 'oklch(75% 0.02 320)'}" onclick="UI.toggleLyrics()">${ICONS.mic}</span>
       <span style="display:flex;cursor:pointer;color:${S.queueOpen ? 'oklch(65% 0.2 340)' : 'oklch(75% 0.02 320)'}" onclick="UI.toggleQueue()">${ICONS.queue}</span>
       <span id="sf-vol-icon" style="display:flex;cursor:pointer;flex-shrink:0" onclick="UI.toggleMute()">${volIcon()}</span>
       <div class="prog" style="width:70px;flex-shrink:0;position:relative;height:4px;display:flex;align-items:center">
@@ -1131,7 +1262,18 @@ const UI = {
   togglePlaylists: () => { S.playlistsExpanded = !S.playlistsExpanded; render(); },
   toggleAccount: () => { S.accountOpen = !S.accountOpen; render(); },
   toggleGenre: (g) => { const i = S.activeGenres.indexOf(g); if (i >= 0) S.activeGenres.splice(i, 1); else S.activeGenres.push(g); render(); },
-  toggleQueue: () => { S.queueOpen = !S.queueOpen; render(); },
+  toggleQueue: () => { S.queueOpen = !S.queueOpen; if (S.queueOpen) S.lyricsOpen = false; render(); },
+  toggleLyrics: () => {
+    S.lyricsOpen = !S.lyricsOpen;
+    if (S.lyricsOpen) {
+      S.queueOpen = false;
+      const cur = S.queue[S.qi];
+      if (cur && (!S.lyrics || S.lyrics.songId !== cur.id)) fetchLyrics(cur);
+    }
+    render();
+  },
+  seekLyric: (startMs) => { if (audio.duration) audio.currentTime = startMs / 1000; },
+  toggleBio: () => { S.bioExpanded = !S.bioExpanded; render(); },
   jumpQueue: (i) => { S.qi = i; startCurrent(); },
   songMenu: (i, ev) => { ev.stopPropagation(); S.menu = { kind: 'song', i, x: ev.clientX, y: ev.clientY }; render(); },
   webMenu: (i, ev) => { ev.stopPropagation(); S.menu = { kind: 'websong', i, x: ev.clientX, y: ev.clientY }; render(); },
@@ -1183,6 +1325,10 @@ const UI = {
   openNewPlaylist: (addIdx) => { S.menu = null; S.modal = { type: 'create', addIdx }; render(); const el = document.getElementById('sf-modal-input'); if (el) el.focus(); },
   openRenamePlaylist: () => { S.menu = null; S.modal = { type: 'rename' }; render(); const el = document.getElementById('sf-modal-input'); if (el) el.focus(); },
   openDeletePlaylist: () => { S.menu = null; S.modal = { type: 'deletePl' }; render(); },
+  openNewRadio: () => { S.modal = { type: 'radioCreate', station: null }; render(); const el = document.getElementById('sf-modal-input'); if (el) el.focus(); },
+  openEditRadio: (i) => { const r = S.items[i]; S.menu = null; S.modal = { type: 'radioEdit', station: r }; render(); const el = document.getElementById('sf-modal-input'); if (el) el.focus(); },
+  openDeleteRadio: (i) => { const r = S.items[i]; S.menu = null; S.modal = { type: 'radioDelete', station: r }; render(); },
+  radioMenu: (i, ev) => { ev.stopPropagation(); S.menu = { kind: 'radio', i, x: ev.clientX, y: ev.clientY }; render(); },
   confirmModal: async () => {
     const m = S.modal; if (!m) return;
     try {
@@ -1207,8 +1353,22 @@ const UI = {
         S.modal = null;
         go({ kind: 'home', nav: 'home' });
         return;
+      } else if (m.type === 'radioCreate' || m.type === 'radioEdit') {
+        const name = (document.getElementById('sf-modal-input').value || '').trim();
+        const streamUrl = (document.getElementById('sf-modal-input2').value || '').trim();
+        const homePageUrl = (document.getElementById('sf-modal-input3').value || '').trim();
+        if (!name || !streamUrl) { toast('Name and stream URL are required'); return; }
+        if (m.type === 'radioCreate') await sub('createInternetRadioStation', { name, streamUrl, homepageUrl: homePageUrl });
+        else await sub('updateInternetRadioStation', { id: m.station.id, name, streamUrl, homepageUrl: homePageUrl });
+        loadView();
+      } else if (m.type === 'radioDelete') {
+        await sub('deleteInternetRadioStation', { id: m.station.id });
+        loadView();
       }
-    } catch (e) { console.warn(e); }
+    } catch (e) {
+      console.warn(e);
+      if (m.type && m.type.startsWith('radio')) toast('Could not save station — admin account required');
+    }
     S.modal = null;
     render();
   },

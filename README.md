@@ -8,7 +8,7 @@ Self-hosted Spotify alternative running on a Raspberry Pi 5, built on top of
 | Piece | What it does |
 |---|---|
 | `docker-compose.yml` | Runs Navidrome (music server) + nginx (Spookyfi frontend) |
-| `webui/index.html` | The Spookyfi single-page app — custom purple/glass UI talking to Navidrome's Subsonic API (home shelves, album & artist pages, global search, playlists, liked songs, radios, favourites, queue panel, media-key/lock-screen integration, streaming, scrobbling) |
+| `webui/index.html` | The Spookyfi single-page app — custom purple/glass UI talking to Navidrome's Subsonic API (home shelves, album & artist pages with bio/"fans also like", global search, playlists, liked songs, in-app radio station management, favourites, queue + lyrics panels, media-key/lock-screen integration, streaming, scrobbling) |
 | `nginx/spookyfi.conf` | Serves the frontend at `/ui/` and proxies everything else to Navidrome |
 
 ## Setup
@@ -44,6 +44,20 @@ radio, and a "Made for you" home shelf. They get smarter in three steps:
 3. **Sonic analysis** (optional, later): [AudioMuse-AI](https://github.com/NeptuneHub/AudioMuse-AI)
    + its Navidrome plugin (`ND_AGENTS=audiomuseai`) answers the same endpoints from
    actual audio analysis — no UI changes needed. Needs a Pi 5 with 8 GB RAM.
+4. **Lyrics** (synced, Spotify-style panel in the UI): install the
+   [navidrome-lyrics-plugin](https://github.com/J0R6IT0/navidrome-lyrics-plugin)
+   (`.ndp` into `/data/plugins`, needs Navidrome ≥ 0.63) — it fetches lyrics from
+   LRCLIB and other providers. Set `ND_PLUGINS_ENABLED: "true"`, add the plugin
+   name to `LyricsPriority` in its config, restart, then enable it in the admin
+   Plugins page. The UI's lyrics panel (mic icon in the player bar) shows synced,
+   line-by-line lyrics when available, plain text otherwise, or a friendly empty
+   state if nothing was found for that track.
+
+## Radio stations
+
+Managed entirely from the app now — sign in as an admin, go to **Radios**, and
+use "Add station" or the ⋯ menu on any station to edit/delete. No need to go
+through the Navidrome admin UI anymore.
 
 ## Remote access
 
