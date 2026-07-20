@@ -9,8 +9,9 @@ Self-hosted Spotify alternative running on a Raspberry Pi 5, built on top of
 |---|---|
 | `docker-compose.yml` | Runs Navidrome (music server) + a Spotify proxy + nginx (Spookyfi frontend) |
 | `webui/index.html` | The Spookyfi single-page app — custom purple/glass UI talking to Navidrome's Subsonic API (home shelves, album & artist pages with bio/"fans also like", global search across your library + Spotify + Deezer, playlists, liked songs, in-app radio station management, favourites, queue + lyrics panels, media-key/lock-screen integration, streaming, scrobbling) |
-| `nginx/spookyfi.conf` | Serves the frontend at `/ui/`, proxies `/ext/spotify` and `/ext/deezer`, and sends everything else to Navidrome |
+| `nginx/spookyfi.conf` | Serves the frontend at `/ui/`, proxies `/ext/spotify`, `/ext/deezer` and `/ext/lastfm`, and sends everything else to Navidrome |
 | `spotify-proxy/` | Tiny stdlib-only Python service: gets a Spotify Client Credentials token and forwards catalog requests (search, artists, albums) with it attached — no user login, no access to any Spotify account |
+| `lastfm-proxy/` | Tiny stdlib-only Python service: forwards artist bio/similar-artist lookups to Last.fm with the API key attached, so web-search artists who aren't in your library still get a proper profile page |
 
 ## Setup
 
@@ -78,6 +79,15 @@ request and no longer returns related-artists, top-tracks-by-artist,
 genres, or popularity for new apps — the frontend already works within
 those limits, just don't raise the `limit` param past 10 if you touch
 `webSearch()` in `webui/index.html`, or Spotify returns a 400.
+
+Clicking an artist name anywhere in search results opens an in-app profile
+page rather than sending you to Spotify. If that artist is already in your
+library it's the full local artist page (albums, radio, etc.); otherwise
+it's a lighter page backed by Last.fm (bio, listener count, "Fans also
+like") with a Spotify-sourced photo when available, plus a "View catalog"
+button that re-runs the search so you can still find/play their tracks.
+This needs the same Last.fm key as the Recommendations section above —
+without it, that page just shows the photo/name with no bio.
 
 ## Radio stations
 

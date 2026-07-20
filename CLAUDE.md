@@ -5,13 +5,18 @@ custom purple web frontend, fronted by nginx, exposed via Tailscale Funnel.
 
 ## Layout
 - `docker-compose.yml` — Navidrome (port 4533) + `spotify-proxy` (internal,
-  port 8001) + nginx `spookyfi-ui` (port 4534)
+  port 8001) + `lastfm-proxy` (internal, port 8002) + nginx `spookyfi-ui`
+  (port 4534)
 - `webui/index.html` — the Spookyfi single-page app (all UI + logic, no build step)
 - `nginx/spookyfi.conf` — serves the frontend at `/ui/`, proxies `/rest`, `/auth`,
-  `/app`, `/ext/spotify`, `/ext/deezer` to the right place
+  `/app`, `/ext/spotify`, `/ext/deezer`, `/ext/lastfm` to the right place
 - `spotify-proxy/server.py` — stdlib-only Spotify Client Credentials proxy (see
   README "Web search"). Committed (no secrets in it); reads
   `SPOTIFY_CLIENT_ID`/`SPOTIFY_CLIENT_SECRET` from the environment.
+- `lastfm-proxy/server.py` — stdlib-only Last.fm read-only catalog proxy
+  (artist.getinfo etc.), reusing the same `LASTFM_APIKEY` Navidrome's own
+  agent uses. Backs the "artist not in your library" profile page (bio,
+  listener count, "Fans also like") reached from web search results.
 - `navidrome/data/` — runtime DB/cache, git-ignored
 - `.env` — git-ignored, holds `LASTFM_APIKEY`/`LASTFM_SECRET` and
   `SPOTIFY_CLIENT_ID`/`SPOTIFY_CLIENT_SECRET` (see below). Never commit this
@@ -22,7 +27,14 @@ custom purple web frontend, fronted by nginx, exposed via Tailscale Funnel.
 Spotify-style pages: Home (recently played, "Made for you", "More like
 <artist>", your playlists, recently-added/favourite album shelves), album and
 artist detail pages (artist page has bio with expand/collapse and a "Fans
-also like" shelf from `getArtistInfo2`), unified library+web search with
+also like" shelf from `getArtistInfo2`), plus a second "external" artist page
+(`webartist` view) for artists mentioned in web search results who aren't in
+the library — same bio/expand/"Fans also like" layout but sourced from
+`/ext/lastfm` + a Spotify photo lookup instead of Navidrome. Clicking any
+artist name (search result rows, the websong ⋯ menu, "Fans also like" cards
+anywhere) always tries the real local artist page first (`search3` lookup by
+name) and only falls back to the external page if there's no library match —
+see `UI.openWebArtist` in `webui/index.html`. Unified library+web search with
 recent-search history, Liked Songs, playlists (create/rename/delete/add/
 remove songs, all via in-app UI), in-app radio-station management
 (create/edit/delete, admin-only), a song ⋯ context menu (favourite, queue,
@@ -43,7 +55,9 @@ These are server-side, not code changes here — the frontend already calls
 the right endpoints and just does something better once these exist:
 - **Last.fm agent** — `.env` with `LASTFM_APIKEY`/`LASTFM_SECRET`, read by
   `docker-compose.yml` via `${LASTFM_APIKEY:-}`. Lights up `getSimilarSongs2`,
-  `getTopSongs`, `getArtistInfo2` (bio/images/similar artists).
+  `getTopSongs`, `getArtistInfo2` (bio/images/similar artists) for library
+  artists, and (via the same key, forwarded to `lastfm-proxy`) the external
+  artist page's bio/similar-artists for non-library artists from web search.
 - **ListenBrainz Daily/Weekly Jams** — `navidrome-listenbrainz-daily-playlist`
   plugin; its output playlists are auto-detected by name (regex match on
   "daily jams|weekly jams|weekly exploration|discover") and shown in the
@@ -75,7 +89,7 @@ Network tab.
 - `docker` commands need `sudo` here, and the passwordless window expires — if a
   restart is required, ask the user to run it.
 - The frontend talks to Navidrome's Subsonic API (`/rest/...`); external catalog
-  search proxies through `/ext/spotify` and `/ext/deezer`.
+  search proxies through `/ext/spotify`, `/ext/deezer`, and `/ext/lastfm`.
 
 ## Local Windows dev setup (`navidrome-win/`, git-ignored)
 For testing without the Pi:
@@ -85,19 +99,22 @@ For testing without the Pi:
   `.env` if testing recommendations. Listens on 4533.
 - `spookyfi_proxy.py` — minimal Python stand-in for `nginx/spookyfi.conf`:
   serves `webui/index.html` at `/` and proxies `/rest`, `/auth`, `/app`,
-  `/ext/spotify`, `/ext/deezer` to Navidrome/spotify-proxy. Listens on 4534
-  (matches the Pi's port numbering).
+  `/ext/spotify`, `/ext/deezer`, `/ext/lastfm` to Navidrome/spotify-proxy/
+  lastfm-proxy. Listens on 4534 (matches the Pi's port numbering).
 - `mock_server.py` — a fully fake backend (no real Navidrome needed) with an
   in-memory library, playlists, radios, similar-songs, and lyrics fixtures —
   useful for fast UI iteration and browser-based testing. Login `test`/`test`.
-  Listens on 4599, and also proxies `/ext/spotify`/`/ext/deezer` (to a locally
-  running `spotify-proxy/server.py` on 8001 + the real Deezer API) so web
-  search is testable end-to-end without Docker. This is the one to reach for
-  when verifying a UI change before touching the real stack.
-- Run `spotify-proxy/server.py` locally the same way it runs in Docker — just
-  `SPOTIFY_CLIENT_ID=... SPOTIFY_CLIENT_SECRET=... PORT=8001 python server.py`
-  (env vars, not committed anywhere). It's a real client to api.spotify.com,
-  so this hits the actual Spotify API even in local testing.
+  Listens on 4599, and also proxies `/ext/spotify`/`/ext/deezer`/`/ext/lastfm`
+  (to locally running `spotify-proxy/server.py` on 8001, the real Deezer API,
+  and locally running `lastfm-proxy/server.py` on 8002) so web search and
+  artist pages are testable end-to-end without Docker. This is the one to
+  reach for when verifying a UI change before touching the real stack.
+- Run `spotify-proxy/server.py` and `lastfm-proxy/server.py` locally the same
+  way they run in Docker — `SPOTIFY_CLIENT_ID=... SPOTIFY_CLIENT_SECRET=...
+  PORT=8001 python server.py` and `LASTFM_APIKEY=... PORT=8002 python
+  server.py` (env vars, not committed anywhere). Both are real clients to
+  their respective APIs, so this hits the actual services even in local
+  testing.
 - Gotcha specific to this local setup: `python foo.py` run through the Bash
   tool's `run_in_background` buffers stdout, so `print()` debugging may not
   show up in the task output until the buffer fills or the process exits —
