@@ -101,16 +101,23 @@ For testing without the Pi:
   trusting that a restart took effect — killing the wrong PID leaves a stale
   process quietly serving requests on that port.
 
-## ALWAYS: push a changelog to git after changes
-After completing any change to this project, commit and push to
-`origin/main` (https://github.com/G4uc/Spookyfy) without waiting to be asked:
+## Push a changelog to git — but not after every single change
+Don't commit/push after each individual edit. Batch changes and push to
+`origin/main` (https://github.com/G4uc/Spookyfy) only when one of these is true:
+- the user explicitly says to push/commit,
+- the conversation is close to hitting its token/context limit (push whatever
+  is done so far before that happens), or
+- 3 or more distinct changes have piled up uncommitted in this session.
+
+When one of those triggers, run:
 
 ```bash
 git add -A && git commit -m "<concise summary of what changed and why>" && git push origin main
 ```
 
-Write a real changelog-style message (what changed, user-facing effect), not a
-generic one. End commit messages with the standard
+Write a real changelog-style message (what changed, user-facing effect) —
+if it's a batch of several changes, summarize each one, not just the last.
+End commit messages with the standard
 `Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>` trailer.
 
 Never `git add`/commit `.env`, `navidrome-win/`, or `music-test/` — they're

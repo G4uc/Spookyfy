@@ -149,6 +149,7 @@ async function login(user, pass) {
   localStorage.setItem('sf-auth', JSON.stringify(S.auth));
   loadPrefs();
   loadHistory();
+  loadQueueState();
 }
 function logout() { localStorage.removeItem('sf-auth'); S.auth = null; render(); }
 
@@ -261,6 +262,29 @@ function pushHistory(song) {
   localStorage.setItem('sf-history-' + S.auth.u, JSON.stringify(S.history));
 }
 
+/* ================= queue persistence (per-user, 24h idle expiry) ================= */
+const QUEUE_TTL_MS = 24 * 60 * 60 * 1000;
+function saveQueueState() {
+  if (!S.auth) return;
+  try {
+    if (S.queue.length) localStorage.setItem('sf-queue-' + S.auth.u, JSON.stringify({ queue: S.queue, qi: S.qi, savedAt: Date.now() }));
+    else localStorage.removeItem('sf-queue-' + S.auth.u);
+  } catch (e) {}
+}
+function loadQueueState() {
+  if (!S.auth) return;
+  const key = 'sf-queue-' + S.auth.u;
+  try {
+    const raw = JSON.parse(localStorage.getItem(key));
+    if (!raw || !Array.isArray(raw.queue) || !raw.queue.length) return;
+    if (Date.now() - (raw.savedAt || 0) > QUEUE_TTL_MS) { localStorage.removeItem(key); return; } // idle too long — drop it
+    S.queue = raw.queue;
+    S.qi = Math.min(Math.max(raw.qi || 0, 0), S.queue.length - 1);
+    const cur = S.queue[S.qi];
+    if (cur) S.duration = cur.duration || 0; // show total time before playback resumes
+  } catch (e) {}
+}
+
 /* ================= player ================= */
 const audio = new Audio();
 audio.volume = S.volume / 100;
@@ -333,6 +357,7 @@ function startCurrent() {
   fetchLyrics(cur);
   // pre-fetch more music while the last queued track plays, so autoplay is gapless
   if (S.autoplay && S.repeatMode === 'off' && S.qi === S.queue.length - 1 && cur.id) extendQueue();
+  saveQueueState();
   render();
 }
 
@@ -355,7 +380,7 @@ async function extendQueue() {
       try { const r = await sub('getRandomSongs', { size: 20 }); pool = ((r.randomSongs && r.randomSongs.song) || []).filter(s => s.id && !have.has(s.id)); } catch (e) {}
     }
     for (const s of pool.slice(0, 15)) { S.queue.push({ ...s, viaAutoplay: true }); added++; }
-    if (added) { if (S.queueOpen) render(); else updatePlayerBar(); }
+    if (added) { saveQueueState(); if (S.queueOpen) render(); else updatePlayerBar(); }
   } finally { extending = false; }
   return added;
 }
@@ -434,7 +459,10 @@ function setMediaSession(cur) {
     navigator.mediaSession.setActionHandler('nexttrack', () => next());
   } catch (e) {}
 }
-function togglePlay() { if (!audio.src) return; if (audio.paused) audio.play(); else audio.pause(); }
+function togglePlay() {
+  if (!audio.src) { if (S.queue[S.qi]) startCurrent(); return; } // resume a queue restored from a page reload
+  if (audio.paused) audio.play(); else audio.pause();
+}
 function next(fromEnded) {
   if (!S.queue.length) return;
   if (S.qi + 1 < S.queue.length) { S.qi++; startCurrent(); }
@@ -460,6 +488,7 @@ function toggleShuffle() {
     const idx = S.origQueue.indexOf(cur);
     S.queue = S.origQueue; S.qi = idx >= 0 ? idx : 0; S.origQueue = null;
   }
+  saveQueueState();
   updatePlayerBar();
   if (S.queueOpen) render();
 }
@@ -727,13 +756,16 @@ function render() {
         </div>
         ${S.queue.length ? S.queue.map((s, i) => `
         ${s.viaAutoplay && (i === 0 || !S.queue[i - 1].viaAutoplay) ? `<div style="display:flex;align-items:center;gap:8px;padding:10px 18px 4px;font-size:11px;font-weight:700;letter-spacing:0.5px;color:oklch(65% 0.16 340);text-transform:uppercase">${ICONS.infinity} Autoplay</div>` : ''}
-        <div class="songrow ${i === S.qi ? 'playing' : ''}" style="padding:8px 18px" onclick="UI.jumpQueue(${i})">
+        <div class="songrow ${i === S.qi ? 'playing' : ''}" style="padding:8px 10px 8px 18px" onclick="UI.jumpQueue(${i})">
           <span style="width:18px;text-align:right;font-size:12px;color:oklch(60% 0.02 320);flex-shrink:0">${i + 1}</span>
           <div style="flex:1;min-width:0">
             <div style="font-size:13.5px;font-weight:600;color:${i === S.qi ? 'oklch(75% 0.18 340)' : '#fff'};overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(s.title || s.name)}</div>
             <div style="font-size:12px;color:oklch(65% 0.02 320);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(s.artist || '')}</div>
           </div>
-          <div style="font-size:12px;color:oklch(60% 0.02 320)">${fmt(s.duration)}</div>
+          <div style="font-size:12px;color:oklch(60% 0.02 320);flex-shrink:0">${fmt(s.duration)}</div>
+          <button class="iconbtn rowmenu" style="padding:4px;flex-shrink:0" aria-label="More" onclick="UI.queueMenu(${i}, event)">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.7"></circle><circle cx="12" cy="12" r="1.7"></circle><circle cx="19" cy="12" r="1.7"></circle></svg>
+          </button>
         </div>`).join('') : '<div style="padding:10px 18px;font-size:13px;color:oklch(60% 0.02 320)">Queue is empty — play something.</div>'}
       </div>` : ''}
       ${S.lyricsOpen ? `
@@ -859,6 +891,27 @@ function menuHtml() {
       <div style="padding:7px 14px 3px;font-size:11px;font-weight:700;letter-spacing:0.5px;color:oklch(60% 0.02 320);text-transform:uppercase">Add to playlist</div>`;
     items += S.playlists.length ? S.playlists.map(pl => `<div class="ctxrow" onclick='UI.addToPlaylist(${jsArg(pl.id)}, ${m.i})'>${esc(pl.name)}</div>`).join('') : '';
     items += `<div class="ctxrow" style="color:oklch(78% 0.16 330)" onclick="UI.openNewPlaylist(${m.i})">+ New playlist…</div>`;
+  } else if (m.kind === 'queue') {
+    const s = S.ctx[m.i];
+    if (!s) return '';
+    items += `<div class="ctxrow" onclick="UI.jumpQueue(${m.i})">Play now</div>`;
+    if (s.id) {
+      const liked = S.favSongIds.has(s.id);
+      items += `<div class="ctxrow" onclick="UI.menuFavSong(${m.i})">${liked
+        ? '<svg width="16" height="16" viewBox="0 0 24 24" fill="oklch(62% 0.2 340)" stroke="oklch(62% 0.2 340)" stroke-width="1.6" style="vertical-align:-3px;margin-right:9px"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.6l-1-1a5.5 5.5 0 0 0-7.8 7.8l1 1L12 21l7.8-7.6 1-1a5.5 5.5 0 0 0 0-7.8z"></path></svg>Remove from favourites'
+        : '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" style="vertical-align:-3px;margin-right:9px"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.6l-1-1a5.5 5.5 0 0 0-7.8 7.8l1 1L12 21l7.8-7.6 1-1a5.5 5.5 0 0 0 0-7.8z"></path></svg>Add to favourites'}</div>`;
+    }
+    if (s.albumId) items += `<div class="ctxrow" onclick='UI.menuGoAlbum(${jsArg(s.albumId)})'>Go to album</div>`;
+    if (s.artistId) items += `<div class="ctxrow" onclick='UI.menuGoArtist(${jsArg({ id: s.artistId, name: s.artist })})'>Go to artist</div>`;
+    if (s.id) items += `<div class="ctxrow" onclick="UI.shareSong(${m.i})">Share link</div>`;
+    if (s.id) items += `<div class="ctxrow" onclick="UI.downloadSong(${m.i})"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-3px;margin-right:9px"><path d="M12 3v12"></path><polyline points="7 11 12 16 17 11"></polyline><line x1="5" y1="20" x2="19" y2="20"></line></svg>Download</div>`;
+    items += `<div class="ctxrow" style="color:oklch(72% 0.14 20)" onclick="UI.removeFromQueue(${m.i})">Remove from queue</div>`;
+    if (s.id) {
+      items += `<div style="height:1px;background:oklch(30% 0.04 330);margin:6px 4px"></div>
+        <div style="padding:7px 14px 3px;font-size:11px;font-weight:700;letter-spacing:0.5px;color:oklch(60% 0.02 320);text-transform:uppercase">Add to playlist</div>`;
+      items += S.playlists.length ? S.playlists.map(pl => `<div class="ctxrow" onclick='UI.addToPlaylist(${jsArg(pl.id)}, ${m.i})'>${esc(pl.name)}</div>`).join('') : '';
+      items += `<div class="ctxrow" style="color:oklch(78% 0.16 330)" onclick="UI.openNewPlaylist(${m.i})">+ New playlist…</div>`;
+    }
   } else if (m.kind === 'websong') {
     const s = (S.webRes || [])[m.i];
     if (!s) return '';
@@ -1341,6 +1394,18 @@ const UI = {
   seekLyric: (startMs) => { if (audio.duration) audio.currentTime = startMs / 1000; },
   toggleBio: () => { S.bioExpanded = !S.bioExpanded; render(); },
   jumpQueue: (i) => { S.qi = i; startCurrent(); },
+  queueMenu: (i, ev) => { ev.stopPropagation(); S.ctx = S.queue; S.menu = { kind: 'queue', i, x: ev.clientX, y: ev.clientY }; render(); },
+  removeFromQueue: (i) => {
+    S.menu = null;
+    if (i < 0 || i >= S.queue.length) { render(); return; }
+    const wasCurrent = i === S.qi;
+    S.queue.splice(i, 1);
+    if (!S.queue.length) { S.qi = -1; audio.pause(); audio.removeAttribute('src'); S.isPlaying = false; }
+    else if (wasCurrent) { if (S.qi >= S.queue.length) S.qi = S.queue.length - 1; startCurrent(); }
+    else if (i < S.qi) { S.qi--; }
+    saveQueueState();
+    render();
+  },
   songMenu: (i, ev) => { ev.stopPropagation(); S.menu = { kind: 'song', i, x: ev.clientX, y: ev.clientY }; render(); },
   webMenu: (i, ev) => { ev.stopPropagation(); S.menu = { kind: 'websong', i, x: ev.clientX, y: ev.clientY }; render(); },
   plMenu: (ev) => { ev.stopPropagation(); S.menu = { kind: 'playlist', x: ev.clientX, y: ev.clientY }; render(); },
@@ -1383,7 +1448,7 @@ const UI = {
   closeModal: () => { S.modal = null; render(); },
   playNext: (i) => {
     const s = S.ctx[i]; S.menu = null;
-    if (s) { if (!S.queue.length) { playQueue([s], 0); return; } S.queue.splice(S.qi + 1, 0, s); }
+    if (s) { if (!S.queue.length) { playQueue([s], 0); return; } S.queue.splice(S.qi + 1, 0, s); saveQueueState(); }
     render();
   },
   addQueue: (i) => {
@@ -1395,6 +1460,7 @@ const UI = {
       let idx = S.queue.findIndex((x, qi) => qi > S.qi && x.viaAutoplay);
       if (idx === -1) idx = S.queue.length;
       S.queue.splice(idx, 0, s);
+      saveQueueState();
     }
     render();
   },
@@ -1616,6 +1682,7 @@ document.addEventListener('visibilitychange', () => {
 loadAuth();
 loadPrefs();
 loadHistory();
+loadQueueState();
 if (S.auth) {
   render();
   sub('ping').then(() => loadSidebar().then(loadView)).catch(() => { logout(); });
