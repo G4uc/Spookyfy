@@ -8,7 +8,7 @@ Self-hosted Spotify alternative running on a Raspberry Pi 5, built on top of
 | Piece | What it does |
 |---|---|
 | `docker-compose.yml` | Runs Navidrome (music server) + a Spotify proxy + nginx (Spookyfi frontend) |
-| `webui/index.html` | The Spookyfi single-page app — custom purple/glass UI talking to Navidrome's Subsonic API (home shelves, album & artist pages with bio/"fans also like", global search across your library + Spotify + Deezer, playlists, liked songs, in-app radio station management, favourites, queue + lyrics panels, media-key/lock-screen integration, streaming, scrobbling) |
+| `webui/` | The Spookyfi single-page app — custom purple/glass UI talking to Navidrome's Subsonic API (home shelves, album & artist pages with bio/"fans also like", global search across your library + Spotify + Deezer, playlists, liked songs, in-app radio station management, favourites, queue + lyrics panels, media-key/lock-screen integration, streaming, scrobbling). No build step: `index.html` + `css/styles.css` + plain `js/*.js` files loaded as ordered classic scripts |
 | `nginx/spookyfi.conf` | Serves the frontend at `/ui/`, proxies `/ext/spotify`, `/ext/deezer` and `/ext/lastfm`, and sends everything else to Navidrome |
 | `spotify-proxy/` | Tiny stdlib-only Python service: gets a Spotify Client Credentials token and forwards catalog requests (search, artists, albums) with it attached — no user login, no access to any Spotify account |
 | `lastfm-proxy/` | Tiny stdlib-only Python service: forwards artist bio/similar-artist lookups to Last.fm with the API key attached, so web-search artists who aren't in your library still get a proper profile page |

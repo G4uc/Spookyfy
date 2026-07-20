@@ -7,7 +7,19 @@ custom purple web frontend, fronted by nginx, exposed via Tailscale Funnel.
 - `docker-compose.yml` — Navidrome (port 4533) + `spotify-proxy` (internal,
   port 8001) + `lastfm-proxy` (internal, port 8002) + nginx `spookyfi-ui`
   (port 4534)
-- `webui/index.html` — the Spookyfi single-page app (all UI + logic, no build step)
+- `webui/` — the Spookyfi single-page app, no build step, no bundler:
+  `index.html` (skeleton + `<link>`/`<script src>` tags only), `css/styles.css`,
+  and `js/*.js` — classic scripts sharing one global scope (not ES modules),
+  loaded in this fixed order: `state.js` (must be first — later files' const
+  init reads from it), `dom.js`, `api.js`, `auth.js`, `persistence.js`,
+  `data.js`, `covercrop.js`, `player.js`, `autoplay.js`, `lyrics.js`,
+  `search.js`, `components.js` (HTML-string builders: cards, menus, modals),
+  `render.js` (`render()`/`renderView()` and the full-screen views), `ui.js`
+  (the `UI` actions object every `onclick="UI.foo()"` calls), `boot.js` (must
+  be last — it's the only file that calls into everything else). Order in
+  between is otherwise flexible since files only *define* functions; nothing
+  executes until `boot.js` runs at the end. Editing any single file needs no
+  build step, same as the old one-file version — just reload the browser.
 - `nginx/spookyfi.conf` — serves the frontend at `/ui/`, proxies `/rest`, `/auth`,
   `/app`, `/ext/spotify`, `/ext/deezer`, `/ext/lastfm` to the right place
 - `spotify-proxy/server.py` — stdlib-only Spotify Client Credentials proxy (see
@@ -47,8 +59,19 @@ upload, drag-to-pan/zoom-to-crop in a built-in tool (canvas-based, no
 library), then it's stored client-side as a per-user localStorage entry
 (`sf-covers-<user>`), so it survives refreshes/restarts on that browser but
 isn't synced server-side or across devices. All of it talks to Navidrome's
-Subsonic/OpenSubsonic API — no backend code of our own, the whole app is
-this one HTML file.
+Subsonic/OpenSubsonic API — no backend code of our own.
+
+The current page persists per-user (`sf-view-<user>` in localStorage, see
+`saveViewState`/`loadViewState` in `js/persistence.js`) so a refresh lands you
+back where you were instead of always on Home — saved on every `go()`/`back()`
+navigation, restored at boot before the first `loadView()`. Search is
+deliberately never persisted (you'd never want to reopen to an empty search
+box). The queue is separately persisted (`sf-queue-<user>`, 24h idle expiry)
+but playback itself can't survive a real refresh — the `<audio>` element and
+browsers' autoplay-block mean a refresh always resumes **paused**, cued at the
+saved position; in-app navigation between pages never touches `<audio>` at
+all (it's a single persistent element across the whole SPA), so music only
+ever stops on an actual browser reload, never just by switching views.
 
 ## Recommendation/plugin dependencies (see README "Recommendations")
 These are server-side, not code changes here — the frontend already calls
@@ -83,9 +106,10 @@ swallowing it into a generic 502, so it should show up in the browser
 Network tab.
 
 ## Working notes (Pi)
-- `webui/` is live-mounted into nginx, so editing `webui/index.html` needs **no
-  restart** — just reload the browser. Only `docker compose` changes or
-  `nginx/spookyfi.conf` edits need `docker compose restart spookyfi-ui`.
+- `webui/` is live-mounted into nginx, so editing any file under it (`index.html`,
+  `css/styles.css`, any `js/*.js`) needs **no restart** — just reload the
+  browser. Only `docker compose` changes or `nginx/spookyfi.conf` edits need
+  `docker compose restart spookyfi-ui`.
 - `docker` commands need `sudo` here, and the passwordless window expires — if a
   restart is required, ask the user to run it.
 - The frontend talks to Navidrome's Subsonic API (`/rest/...`); external catalog
@@ -98,12 +122,15 @@ For testing without the Pi:
   library, also git-ignored) and `ND_LASTFM_APIKEY`/`ND_LASTFM_SECRET` from
   `.env` if testing recommendations. Listens on 4533.
 - `spookyfi_proxy.py` — minimal Python stand-in for `nginx/spookyfi.conf`:
-  serves `webui/index.html` at `/` and proxies `/rest`, `/auth`, `/app`,
+  serves the whole `webui/` tree (`index.html`, `css/*`, `js/*`, with correct
+  MIME types and an index.html fallback for anything else — same SPA-routing
+  behavior as nginx's `try_files`) at `/` and proxies `/rest`, `/auth`, `/app`,
   `/ext/spotify`, `/ext/deezer`, `/ext/lastfm` to Navidrome/spotify-proxy/
   lastfm-proxy. Listens on 4534 (matches the Pi's port numbering).
 - `mock_server.py` — a fully fake backend (no real Navidrome needed) with an
   in-memory library, playlists, radios, similar-songs, and lyrics fixtures —
-  useful for fast UI iteration and browser-based testing. Login `test`/`test`.
+  useful for fast UI iteration and browser-based testing. Also serves the
+  `webui/` tree the same way `spookyfi_proxy.py` does. Login `test`/`test`.
   Listens on 4599, and also proxies `/ext/spotify`/`/ext/deezer`/`/ext/lastfm`
   (to locally running `spotify-proxy/server.py` on 8001, the real Deezer API,
   and locally running `lastfm-proxy/server.py` on 8002) so web search and
