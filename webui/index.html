@@ -282,6 +282,30 @@ audio.addEventListener('ended', async () => {
 });
 audio.addEventListener('play', () => { S.isPlaying = true; updatePlayerBar(); });
 audio.addEventListener('pause', () => { S.isPlaying = false; updatePlayerBar(); });
+let staleRetried = false;
+audio.addEventListener('error', async () => {
+  if (!audio.src) return; // no track loaded yet — not a real failure
+  const cur = S.queue[S.qi];
+  if (cur && cur.webKey) {
+    // Deezer preview links are short-lived signed URLs — one that sat in a
+    // search results list for a while may have expired by the time it's
+    // clicked. One silent retry with a freshly-fetched URL before giving up.
+    if (!staleRetried) {
+      staleRetried = true;
+      try {
+        const title = (cur.title || '').replace(/\s*\(preview\)$/, '');
+        const r = await fetch('/ext/deezer/search?' + new URLSearchParams({ q: `${cur.artist || ''} ${title}`.trim(), limit: 5 })).then(x => x.json());
+        const hit = ((r && r.data) || []).find(x => x.preview);
+        if (hit) { cur.webKey = hit.preview; cur.streamOverride = hit.preview; audio.src = hit.preview; audio.play().catch(() => {}); return; }
+      } catch (e) {}
+    }
+    audio.pause();
+    toast('This preview link expired — try the search again');
+  } else if (cur && cur.id) {
+    audio.pause();
+    toast('Couldn’t play this track');
+  }
+});
 
 function playQueue(songs, start) {
   S.origQueue = null;
@@ -300,6 +324,7 @@ function startCurrent() {
   const cur = S.queue[S.qi];
   if (!cur) return;
   S.scrobbled = false;
+  staleRetried = false;
   audio.src = cur.streamOverride || streamUrl(cur.id);
   audio.play().catch(e => console.warn(e));
   setMediaSession(cur);
