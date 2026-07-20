@@ -128,8 +128,11 @@ Don't commit/push after each individual edit. Batch changes and push to
 `origin/main` (https://github.com/G4uc/Spookyfy) only when one of these is true:
 - the user explicitly says to push/commit,
 - the conversation is close to hitting its token/context limit (push whatever
-  is done so far before that happens), or
-- 3 or more distinct changes have piled up uncommitted in this session.
+  is done so far before that happens),
+- 5 or more distinct changes have piled up uncommitted in this session, or
+- session credit usage is above 90% — once past that threshold, stop
+  batching and push after every single change instead, since there may not
+  be a later opportunity to combine them.
 
 When one of those triggers, run:
 
