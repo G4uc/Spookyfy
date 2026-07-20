@@ -8,13 +8,11 @@
 <style>
   body { margin: 0; background: oklch(8% 0.02 320); }
   * { box-sizing: border-box; font-family: -apple-system, 'Helvetica Neue', Helvetica, Arial, sans-serif; }
+  * { scrollbar-color: oklch(60% 0.2 340) transparent; scrollbar-width: thin; }
   ::-webkit-scrollbar { width: 10px; height: 10px; }
-  ::-webkit-scrollbar-thumb { background: oklch(30% 0.04 320); border-radius: 8px; }
+  ::-webkit-scrollbar-thumb { background: oklch(60% 0.2 340); border-radius: 8px; }
   ::-webkit-scrollbar-track { background: transparent; }
-  .pl-scroll { scrollbar-color: oklch(60% 0.2 340) transparent; scrollbar-width: thin; -webkit-overflow-scrolling: touch; touch-action: pan-y; }
-  .pl-scroll::-webkit-scrollbar { width: 8px; }
-  .pl-scroll::-webkit-scrollbar-thumb { background: oklch(60% 0.2 340); border-radius: 8px; }
-  .pl-scroll::-webkit-scrollbar-track { background: transparent; }
+  .pl-scroll { -webkit-overflow-scrolling: touch; touch-action: pan-y; }
   input[type="range"] { -webkit-appearance: none; appearance: none; background: transparent; }
   input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 12px; height: 12px; border-radius: 50%; background: #fff; opacity: 0; transition: opacity .15s; }
   .prog:hover input[type="range"]::-webkit-slider-thumb { opacity: 1; }
