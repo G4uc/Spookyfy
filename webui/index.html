@@ -34,6 +34,7 @@
   .songrow:hover .rowheart, .rowheart.on { opacity:1; }
   .songrow .rowmenu { opacity:0;transition:opacity .15s; }
   .songrow:hover .rowmenu { opacity:1; }
+  .cover-edit:hover .cover-edit-hint { opacity:1; }
   .ctxrow { padding:9px 14px;font-size:13.5px;border-radius:6px;cursor:pointer;display:flex;align-items:center;gap:10px;color:oklch(88% 0.01 320);white-space:nowrap;overflow:hidden;text-overflow:ellipsis; }
   .ctxrow:hover { background:oklch(30% 0.12 340 / 0.5); }
   .chip { border-radius:16px;padding:6px 14px;font-size:12.5px;cursor:pointer;font-weight:600;border:1px solid oklch(35% 0.03 320);background:transparent;color:oklch(75% 0.02 320); }
@@ -47,6 +48,7 @@
 </head>
 <body>
 <div id="app"></div>
+<input type="file" id="sf-cover-file" accept="image/*" style="display:none" onchange="handleCoverFile(event)">
 <script>
 "use strict";
 /* ================= state ================= */
@@ -70,6 +72,7 @@ const S = {
   muted: false, volume: 65, progress: 0, elapsed: 0, duration: 0,
   favSongIds: new Set(), favAlbumIds: new Set(), scrobbled: false,
   ytResolving: null,
+  covers: {}, coverTarget: null, cropState: null,
 };
 const NAV_MAIN = [
   { id:'home', label:'Home' },
@@ -150,6 +153,7 @@ async function login(user, pass) {
   loadPrefs();
   loadHistory();
   loadQueueState();
+  loadCovers();
 }
 function logout() { localStorage.removeItem('sf-auth'); S.auth = null; render(); }
 
@@ -283,6 +287,67 @@ function loadQueueState() {
     const cur = S.queue[S.qi];
     if (cur) S.duration = cur.duration || 0; // show total time before playback resumes
   } catch (e) {}
+}
+
+/* ================= custom covers (per-user, persisted) ================= */
+function loadCovers() {
+  if (!S.auth) { S.covers = {}; return; }
+  try { S.covers = JSON.parse(localStorage.getItem('sf-covers-' + S.auth.u)) || {}; } catch (e) { S.covers = {}; }
+}
+function saveCoverEntry(kind, id, dataUrl) {
+  if (!S.auth) return true;
+  const key = kind + ':' + id;
+  const next = { ...S.covers };
+  if (dataUrl) next[key] = dataUrl; else delete next[key];
+  try {
+    localStorage.setItem('sf-covers-' + S.auth.u, JSON.stringify(next));
+    S.covers = next;
+    return true;
+  } catch (e) {
+    toast('Could not save — storage is full');
+    return false;
+  }
+}
+function customCover(kind, id) { return (S.covers || {})[kind + ':' + id] || null; }
+
+/* ================= cover crop tool ================= */
+function handleCoverFile(ev) {
+  const file = ev.target.files && ev.target.files[0];
+  ev.target.value = ''; // let the same file be picked again later
+  if (!file || !S.coverTarget) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    S.cropState = { imgSrc: reader.result, scale: 1, offsetX: 0, offsetY: 0 };
+    S.modal = { type: 'coverCrop' };
+    render();
+  };
+  reader.readAsDataURL(file);
+}
+function cropGeometry() {
+  const frame = document.getElementById('sf-crop-frame');
+  const img = document.getElementById('sf-crop-img');
+  if (!frame || !img || !img.naturalWidth || !S.cropState) return null;
+  const fw = frame.clientWidth, fh = frame.clientHeight;
+  const nw = img.naturalWidth, nh = img.naturalHeight;
+  const baseScale = Math.max(fw / nw, fh / nh); // fit-cover at scale 1
+  const scale = S.cropState.scale;
+  return { fw, fh, nw, nh, effW: nw * baseScale * scale, effH: nh * baseScale * scale };
+}
+function clampCropOffset() {
+  const g = cropGeometry();
+  if (!g) return;
+  const maxX = Math.max(0, (g.effW - g.fw) / 2), maxY = Math.max(0, (g.effH - g.fh) / 2);
+  S.cropState.offsetX = Math.max(-maxX, Math.min(maxX, S.cropState.offsetX));
+  S.cropState.offsetY = Math.max(-maxY, Math.min(maxY, S.cropState.offsetY));
+}
+function applyCropTransform() {
+  const g = cropGeometry();
+  const img = document.getElementById('sf-crop-img');
+  if (!g || !img) return;
+  img.style.width = g.effW + 'px';
+  img.style.height = g.effH + 'px';
+  img.style.left = ((g.fw - g.effW) / 2 + S.cropState.offsetX) + 'px';
+  img.style.top = ((g.fh - g.effH) / 2 + S.cropState.offsetY) + 'px';
 }
 
 /* ================= player ================= */
@@ -808,7 +873,7 @@ function cardHtml(a, w) {
   return `
     <div class="card ${playing ? 'playing' : ''}" style="width:${w}" onclick='UI.openAlbum(${jsArg(a.id)})'>
       <div style="width:100%;aspect-ratio:1;position:relative;background:oklch(14% 0.03 325)">
-        <img src="${coverUrl(a.coverArt || a.id, 300)}" loading="lazy" style="width:100%;height:100%;object-fit:cover;display:block" onerror="this.style.display='none'">
+        <img src="${customCover('album', a.id) || coverUrl(a.coverArt || a.id, 300)}" loading="lazy" style="width:100%;height:100%;object-fit:cover;display:block" onerror="this.style.display='none'">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="${S.favAlbumIds.has(a.id) ? 'oklch(62% 0.2 340)' : 'none'}" stroke="#fff" stroke-width="1.8" style="position:absolute;top:8px;right:8px;filter:drop-shadow(0 1px 3px rgba(0,0,0,.7))" onclick='UI.favAlbum(${jsArg(a.id)}, event)'><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.6l-1-1a5.5 5.5 0 0 0-7.8 7.8l1 1L12 21l7.8-7.6 1-1a5.5 5.5 0 0 0 0-7.8z"></path></svg>
         <div class="hoverplay" onclick='UI.playAlbumById(${jsArg(a.id)}, event)'>
           <svg width="18" height="18" viewBox="0 0 24 24" fill="#fff" style="margin-left:2px"><polygon points="5 3 21 12 5 21 5 3"></polygon></svg>
@@ -874,7 +939,7 @@ function playlistCardHtml(pl, w, accent) {
   return `
     <div class="card" style="width:${w}${accent ? ';border-color:oklch(45% 0.14 340 / 0.8)' : ''}" onclick='UI.openPlaylist(${jsArg({ id: pl.id, name: pl.name })})'>
       <div style="width:100%;aspect-ratio:1;position:relative;background:${accent ? 'linear-gradient(135deg, oklch(35% 0.16 345), oklch(20% 0.1 300))' : 'oklch(14% 0.03 325)'}">
-        <img src="${coverUrl(pl.coverArt || pl.id, 300)}" loading="lazy" style="width:100%;height:100%;object-fit:cover;display:block" onerror="this.style.display='none'">
+        <img src="${customCover('playlist', pl.id) || coverUrl(pl.coverArt || pl.id, 300)}" loading="lazy" style="width:100%;height:100%;object-fit:cover;display:block" onerror="this.style.display='none'">
         <div class="hoverplay" onclick='UI.playPlaylistById(${jsArg(pl.id)}, event)'>
           <svg width="18" height="18" viewBox="0 0 24 24" fill="#fff" style="margin-left:2px"><polygon points="5 3 21 12 5 21 5 3"></polygon></svg>
         </div>
@@ -970,6 +1035,27 @@ function menuHtml() {
 }
 function modalHtml() {
   const m = S.modal;
+  if (m.type === 'coverCrop') {
+    const cs = S.cropState || { scale: 1 };
+    return `
+    <div style="position:fixed;inset:0;z-index:70;background:rgba(0,0,0,0.6);display:flex;align-items:center;justify-content:center" onclick="UI.closeModal()">
+      <div style="width:min(340px,90vw);background:oklch(14% 0.04 328);border:1px solid oklch(30% 0.05 330);border-radius:14px;padding:22px;box-shadow:0 24px 70px rgba(0,0,0,0.6)" onclick="event.stopPropagation()">
+        <div style="font-size:17px;font-weight:800;color:#fff;margin-bottom:6px">Adjust cover</div>
+        <div style="font-size:12.5px;color:oklch(65% 0.02 320);margin-bottom:14px">Drag to reposition, use the slider to zoom.</div>
+        <div id="sf-crop-frame" style="width:280px;height:280px;max-width:100%;border-radius:10px;overflow:hidden;background:#000;position:relative;margin:0 auto 16px;cursor:grab;touch-action:none;user-select:none" onpointerdown="UI.cropDragStart(event)">
+          <img id="sf-crop-img" src="${cs.imgSrc}" draggable="false" onload="UI.cropImgReady()" style="position:absolute;pointer-events:none;user-select:none">
+        </div>
+        <input type="range" min="100" max="300" value="${Math.round(cs.scale * 100)}" oninput="UI.cropZoom(this.value)" style="width:100%;margin-bottom:18px">
+        <div style="display:flex;justify-content:space-between;gap:10px">
+          <button onclick="UI.removeCover()" style="background:transparent;border:1px solid oklch(35% 0.03 320);color:oklch(72% 0.14 20);padding:9px 14px;border-radius:18px;font-weight:700;font-size:12.5px;cursor:pointer">Remove cover</button>
+          <div style="display:flex;gap:10px">
+            <button onclick="UI.closeModal()" style="background:transparent;border:1px solid oklch(35% 0.03 320);color:#fff;padding:9px 18px;border-radius:18px;font-weight:700;font-size:13px;cursor:pointer">Cancel</button>
+            <button onclick="UI.saveCrop()" style="background:oklch(60% 0.2 340);border:none;color:#fff;padding:9px 18px;border-radius:18px;font-weight:700;font-size:13px;cursor:pointer">Save</button>
+          </div>
+        </div>
+      </div>
+    </div>`;
+  }
   const inputStyle = "width:100%;background:oklch(20% 0.03 320 / 0.7);border:1px solid oklch(30% 0.04 330 / 0.6);border-radius:10px;padding:11px 13px;color:#fff;font-size:14px;outline:none;margin-bottom:10px";
   const titles = {
     create: 'New playlist', rename: 'Rename playlist', deletePl: 'Delete playlist',
@@ -1062,8 +1148,11 @@ function renderView(phone) {
     const fav = S.favAlbumIds.has(al.id);
     return `
       <div style="display:flex;gap:26px;align-items:flex-end;flex-wrap:wrap;margin-bottom:6px">
-        <div style="width:${coverSize}px;height:${coverSize}px;border-radius:10px;overflow:hidden;background:oklch(14% 0.03 325);box-shadow:0 14px 40px rgba(0,0,0,.55);flex-shrink:0">
-          <img src="${coverUrl(al.coverArt || al.id, 400)}" style="width:100%;height:100%;object-fit:cover" onerror="this.style.display='none'">
+        <div class="cover-edit" style="width:${coverSize}px;height:${coverSize}px;border-radius:10px;overflow:hidden;background:oklch(14% 0.03 325);box-shadow:0 14px 40px rgba(0,0,0,.55);flex-shrink:0;position:relative;cursor:pointer" onclick='UI.pickCover("album", ${jsArg(al.id)})' title="Change cover">
+          <img src="${customCover('album', al.id) || coverUrl(al.coverArt || al.id, 400)}" style="width:100%;height:100%;object-fit:cover" onerror="this.style.display='none'">
+          <div class="cover-edit-hint" style="position:absolute;inset:0;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;opacity:0;transition:opacity .15s">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>
+          </div>
         </div>
         <div style="min-width:200px;flex:1">
           <div style="font-size:11.5px;font-weight:700;letter-spacing:1px;color:oklch(70% 0.02 320);text-transform:uppercase">Album</div>
@@ -1124,8 +1213,17 @@ function renderView(phone) {
     S.ctx = songs;
     const total = songs.reduce((t, s) => t + (s.duration || 0), 0);
     const title = v.kind === 'liked' ? 'Liked Songs' : v.playlist.name;
+    const plMeta = v.kind === 'playlist' ? (S.playlists.find(p => p.id === v.playlist.id) || v.playlist) : null;
+    const coverBox = v.kind === 'playlist' ? `
+        <div class="cover-edit" style="width:84px;height:84px;border-radius:10px;overflow:hidden;background:oklch(14% 0.03 325);box-shadow:0 10px 28px rgba(0,0,0,.5);flex-shrink:0;position:relative;cursor:pointer" onclick='UI.pickCover("playlist", ${jsArg(v.playlist.id)})' title="Change cover">
+          <img src="${customCover('playlist', v.playlist.id) || coverUrl((plMeta && plMeta.coverArt) || v.playlist.id, 200)}" style="width:100%;height:100%;object-fit:cover" onerror="this.style.display='none'">
+          <div class="cover-edit-hint" style="position:absolute;inset:0;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;opacity:0;transition:opacity .15s">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>
+          </div>
+        </div>` : '';
     const hero = `
       <div style="display:flex;align-items:center;gap:18px;margin:4px 0 18px;flex-wrap:wrap">
+        ${coverBox}
         <button class="bigplay" onclick="UI.playCtx(0)" style="${songs.length ? '' : 'opacity:.35;pointer-events:none'}"><svg width="20" height="20" viewBox="0 0 24 24" fill="#fff" style="margin-left:2px"><polygon points="5 3 21 12 5 21 5 3"></polygon></svg></button>
         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="oklch(75% 0.02 320)" stroke-width="2" stroke-linecap="round" style="cursor:pointer;${songs.length ? '' : 'opacity:.35;pointer-events:none'}" onclick="UI.playCtxShuffled()">${ICONS.shuffle.replace(/<svg[^>]*>|<\/svg>/g, '')}</svg>
         ${v.kind === 'playlist' ? `
@@ -1498,7 +1596,52 @@ const UI = {
     }
   },
   closeMenu: () => { S.menu = null; render(); },
-  closeModal: () => { S.modal = null; render(); },
+  closeModal: () => { S.modal = null; S.cropState = null; S.coverTarget = null; render(); },
+  pickCover: (kind, id) => {
+    S.coverTarget = { kind, id };
+    const el = document.getElementById('sf-cover-file');
+    if (el) el.click();
+  },
+  cropImgReady: () => { clampCropOffset(); applyCropTransform(); },
+  cropDragStart: (ev) => {
+    ev.preventDefault();
+    const startX = ev.clientX, startY = ev.clientY;
+    const begin = { x: S.cropState.offsetX, y: S.cropState.offsetY };
+    const move = (e) => {
+      S.cropState.offsetX = begin.x + (e.clientX - startX);
+      S.cropState.offsetY = begin.y + (e.clientY - startY);
+      clampCropOffset();
+      applyCropTransform();
+    };
+    const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  },
+  cropZoom: (v) => { S.cropState.scale = Number(v) / 100; clampCropOffset(); applyCropTransform(); },
+  removeCover: () => {
+    if (S.coverTarget) saveCoverEntry(S.coverTarget.kind, S.coverTarget.id, null);
+    S.modal = null; S.cropState = null; S.coverTarget = null;
+    render();
+    toast('Custom cover removed');
+  },
+  saveCrop: () => {
+    const g = cropGeometry();
+    const img = document.getElementById('sf-crop-img');
+    if (!g || !img || !S.coverTarget) { S.modal = null; S.cropState = null; S.coverTarget = null; render(); return; }
+    const left = (g.fw - g.effW) / 2 + S.cropState.offsetX;
+    const top = (g.fh - g.effH) / 2 + S.cropState.offsetY;
+    const perPx = g.nw / g.effW; // natural image px per displayed px
+    const srcX = -left * perPx, srcY = -top * perPx, srcW = g.fw * perPx, srcH = g.fh * perPx;
+    const OUT = 500;
+    const canvas = document.createElement('canvas');
+    canvas.width = OUT; canvas.height = OUT;
+    canvas.getContext('2d').drawImage(img, srcX, srcY, srcW, srcH, 0, 0, OUT, OUT);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+    const ok = saveCoverEntry(S.coverTarget.kind, S.coverTarget.id, dataUrl);
+    S.modal = null; S.cropState = null; S.coverTarget = null;
+    render();
+    if (ok) toast('Cover updated');
+  },
   playNext: (i) => {
     const s = S.ctx[i]; S.menu = null;
     if (s) { if (!S.queue.length) { playQueue([s], 0); return; } S.queue.splice(S.qi + 1, 0, s); saveQueueState(); }
@@ -1737,6 +1880,7 @@ loadAuth();
 loadPrefs();
 loadHistory();
 loadQueueState();
+loadCovers();
 if (S.auth) {
   render();
   sub('ping').then(() => loadSidebar().then(loadView)).catch(() => { logout(); });

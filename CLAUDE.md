@@ -30,8 +30,13 @@ radio, share, download, add to playlist), a queue side panel, and a lyrics
 side panel (synced line-by-line when available via the lyrics plugin, plain
 text fallback, empty state otherwise). Autoplay keeps similar music playing
 when the queue ends; "Start radio" seeds a fresh queue from any song/album/
-artist. All of it talks to Navidrome's Subsonic/OpenSubsonic API — no
-backend code of our own, the whole app is this one HTML file.
+artist. Album and playlist covers can be replaced with your own photo —
+upload, drag-to-pan/zoom-to-crop in a built-in tool (canvas-based, no
+library), then it's stored client-side as a per-user localStorage entry
+(`sf-covers-<user>`), so it survives refreshes/restarts on that browser but
+isn't synced server-side or across devices. All of it talks to Navidrome's
+Subsonic/OpenSubsonic API — no backend code of our own, the whole app is
+this one HTML file.
 
 ## Recommendation/plugin dependencies (see README "Recommendations")
 These are server-side, not code changes here — the frontend already calls
