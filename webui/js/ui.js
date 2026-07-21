@@ -321,6 +321,17 @@ const UI = {
     const s = (S.webRes || [])[i];
     if (s && s.localSong) playQueue([s.localSong], 0);
   },
+  likeWebSong: (i) => {
+    const s = (S.webRes || [])[i];
+    if (!s) return;
+    s.liked = !s.liked; // visual only for now
+    // TODO: a browser can't run a shell script directly — once there's a
+    // script in the Spookyfy project dir to handle this (e.g. download/
+    // import the track into the library), call it here the same way
+    // spotify-proxy/lastfm-proxy are called: a fetch() to a small backend
+    // endpoint that runs the script server-side and returns the result.
+    render();
+  },
   nav: (id) => {
     // 'radios' isn't in NAV_MAIN (moved to the account menu to keep the
     // sidebar music-focused) but is still a real top-level view, not an

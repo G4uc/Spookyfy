@@ -4,9 +4,16 @@ Self-hosted Spotify alternative on a Raspberry Pi 5: Navidrome backend + a
 custom purple web frontend, fronted by nginx, exposed via Tailscale Funnel.
 
 ## Layout
-- `docker-compose.yml` — Navidrome (port 4533) + `spotify-proxy` (internal,
-  port 8001) + `lastfm-proxy` (internal, port 8002) + nginx `spookyfi-ui`
-  (port 4534)
+- `settings.conf` — non-secret shared config (music library path, host
+  ports). Committed to git with working defaults, so a fresh clone needs no
+  setup. `docker-compose.yml` reads it via `${MUSIC_DIR:-/mnt/media/music}`-
+  style fallbacks, so it also works untouched. To actually change a value,
+  `docker compose` needs it in its environment — `set -a; source
+  settings.conf; set +a` before running compose, or copy the value into
+  `.env`. Editing this file alone doesn't change anything by itself.
+- `docker-compose.yml` — Navidrome (port from `settings.conf`, default 4533)
+  + `spotify-proxy` (internal, port 8001) + `lastfm-proxy` (internal, port
+  8002) + nginx `spookyfi-ui` (port from `settings.conf`, default 4534)
 - `webui/` — the Spookyfi single-page app, no build step, no bundler:
   `index.html` (skeleton + `<link>`/`<script src>` tags only), `css/styles.css`,
   and `js/*.js` — classic scripts sharing one global scope (not ES modules),

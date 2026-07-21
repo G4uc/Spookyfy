@@ -332,6 +332,9 @@ function webListHtml(pairs) {
           ${s.localSong ? `<span title="Already on your server — play the full track" onclick="event.stopPropagation();UI.playWebLocal(${i})" style="display:flex;flex-shrink:0;padding:4px;cursor:pointer;color:oklch(72% 0.17 160)">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="9"></circle><polyline points="8 12 11 15 16 9"></polyline></svg>
           </span>` : ''}
+          <span title="Add to Liked Songs" onclick='event.stopPropagation();UI.likeWebSong(${i})' style="display:flex;flex-shrink:0;padding:4px;cursor:pointer">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="${s.liked ? 'oklch(62% 0.2 340)' : 'none'}" stroke="oklch(75% 0.02 320)" stroke-width="1.8"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.6l-1-1a5.5 5.5 0 0 0-7.8 7.8l1 1L12 21l7.8-7.6 1-1a5.5 5.5 0 0 0 0-7.8z"></path></svg>
+          </span>
           ${ytIcon(i)}
           ${onSpotify ? spIcon(s) : ''}
           <button class="iconbtn" style="padding:4px;flex-shrink:0" aria-label="More" onclick="UI.webMenu(${i}, event)">

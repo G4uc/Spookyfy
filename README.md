@@ -15,12 +15,34 @@ Self-hosted Spotify alternative running on a Raspberry Pi 5, built on top of
 
 ## Setup
 
-1. Put music in `/mnt/media/music` (`Artist/Album/track.mp3` layout works best).
+1. Put music in `/mnt/media/music` (`Artist/Album/track.mp3` layout works
+   best). Different path or ports? Edit `settings.conf` — see below — rather
+   than `docker-compose.yml` directly.
 2. `docker compose up -d`
 3. Open `http://<host>:4533` once to create the Navidrome admin account.
 4. Open `http://<host>:4534` — the Spookyfi UI — and log in with that account.
 
 Port 4533 is stock Navidrome (admin UI), port 4534 is Spookyfi.
+
+### `settings.conf`
+
+Non-secret, shared config (music library path, host ports) lives in
+`settings.conf` at the project root, not hardcoded in `docker-compose.yml`.
+It's committed to git with working defaults, so a fresh clone needs no setup.
+
+`docker-compose.yml` falls back to these same defaults on its own
+(`${MUSIC_DIR:-/mnt/media/music}` etc.), so it works even if this file is
+never touched. To actually change a value, `docker compose` needs it in its
+environment — either export it before running compose:
+
+```bash
+set -a; source settings.conf; set +a
+docker compose up -d
+```
+
+or copy the value into `.env` instead (same file your API keys already live
+in). Editing `settings.conf` alone, without one of those two steps, won't
+change anything `docker compose` sees.
 
 ## Recommendations ("the algorithm")
 
