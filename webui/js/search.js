@@ -70,7 +70,10 @@ async function webSearch() {
   S.webRes = dedup(res.concat(extra));
   S.dzExtra = [];
   S.dzShown = true;
-  S.webRes.forEach(r => { r.localSong = findLocal(r.title, r.artist) || null; });
+  S.webRes.forEach(r => {
+    r.localSong = findLocal(r.title, r.artist) || null;
+    r.liked = S.likedWeb.some(w => w.link === r.link);
+  });
   S.webLoading = false;
   render(); refocusSearch();
 }

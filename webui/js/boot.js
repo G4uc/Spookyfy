@@ -16,6 +16,7 @@ loadPrefs();
 loadHistory();
 loadQueueState();
 loadCovers();
+loadLikedWeb();
 if (S.auth) {
   render();
   sub('ping').then(() => loadSidebar().then(loadView)).catch(() => { logout(); });

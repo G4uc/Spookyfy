@@ -363,8 +363,9 @@ function renderView(phone) {
         </div>
         <div style="font-size:12.5px;color:oklch(68% 0.02 320)">${metaLine}</div>
       </div>`;
-    if (!songs.length) return hero + `<div style="color:oklch(60% 0.02 320);font-size:14px;padding:8px 4px">${v.kind === 'liked' ? 'Nothing liked yet — tap the heart on a song to save it here.' : 'No songs here yet — use ⋯ on any song to add it.'}</div>`;
-    return hero + songListHtml(songs, { showAlbum: true });
+    const likedWebSection = v.kind === 'liked' ? webLikedListHtml(S.likedWeb) : '';
+    if (!songs.length) return hero + (likedWebSection || `<div style="color:oklch(60% 0.02 320);font-size:14px;padding:8px 4px">${v.kind === 'liked' ? 'Nothing liked yet — tap the heart on a song to save it here.' : 'No songs here yet — use ⋯ on any song to add it.'}</div>`);
+    return hero + songListHtml(songs, { showAlbum: true }) + likedWebSection;
   }
 
   if (v.kind === 'radios') {

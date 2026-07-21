@@ -174,7 +174,7 @@ function menuHtml() {
     if (s.artist) items += `<div class="ctxrow" onclick='UI.openWebArtist(${jsArg(s.artist)}, ${jsArg(s.artistLink)})'>Go to artist</div>`;
     items += `<div class="ctxrow" onclick="UI.shareWeb(${m.i})">Share link</div>`;
     if (s.preview) items += `<div class="ctxrow" onclick="UI.downloadWeb(${m.i})"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-3px;margin-right:9px"><path d="M12 3v12"></path><polyline points="7 11 12 16 17 11"></polyline><line x1="5" y1="20" x2="19" y2="20"></line></svg>Download preview</div>`;
-    items += `<div class="ctxrow" onclick="UI.openYouTube(${m.i})">Open on YouTube</div>`;
+    items += `<div class="ctxrow" onclick='UI.openYouTube(${jsArg(s.artist)}, ${jsArg(s.title)})'>Open on YouTube</div>`;
     items += `<a class="ctxrow" style="display:block;color:inherit;text-decoration:none" href="${esc((s.src === 'Spotify' && s.link) ? s.link : 'https://open.spotify.com/search/' + encodeURIComponent((s.artist || '') + ' ' + s.title))}" target="_blank" rel="noopener" onclick="UI.closeMenu()">Open on Spotify</a>`;
   } else if (m.kind === 'playlist') {
     const plMeta = S.playlists.find(p => p.id === S.view.playlist.id) || {};
@@ -306,17 +306,37 @@ function lyricsBodyHtml() {
 }
 
 
-function webListHtml(pairs) {
-  const curWebKey = (S.queue[S.qi] || {}).webKey;
-  const ytIcon = (i) => `<span title="Play the video on YouTube" onclick="event.stopPropagation();UI.openYouTube(${i})" style="display:flex;flex-shrink:0;padding:4px;cursor:pointer;color:oklch(70% 0.1 20)">
+function webYtIconHtml(s) {
+  return `<span title="Play the video on YouTube" onclick='event.stopPropagation();UI.openYouTube(${jsArg(s.artist)}, ${jsArg(s.title)})' style="display:flex;flex-shrink:0;padding:4px;cursor:pointer;color:oklch(70% 0.1 20)">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M23 7.5s-.2-1.6-.9-2.3c-.9-.9-1.9-.9-2.3-1C16.6 4 12 4 12 4s-4.6 0-7.8.2c-.4.1-1.4.1-2.3 1-.7.7-.9 2.3-.9 2.3S1 9.4 1 11.3v1.4c0 1.9.2 3.8.2 3.8s.2 1.6.9 2.3c.9.9 2 .9 2.5 1 1.8.2 7.4.2 7.4.2s4.6 0 7.8-.2c.4-.1 1.4-.1 2.3-1 .7-.7.9-2.3.9-2.3s.2-1.9.2-3.8v-1.4c0-1.9-.2-3.8-.2-3.8zM9.8 15.3V8.7l6.2 3.3-6.2 3.3z"></path></svg>
           </span>`;
-  const spIcon = (s) => `<a href="${esc(s.link)}" target="_blank" rel="noopener" title="Open on Spotify" onclick="event.stopPropagation()" style="display:flex;flex-shrink:0;padding:4px;color:oklch(70% 0.15 150)">
+}
+function webSpIconHtml(s) {
+  return `<a href="${esc(s.link)}" target="_blank" rel="noopener" title="Open on Spotify" onclick="event.stopPropagation()" style="display:flex;flex-shrink:0;padding:4px;color:oklch(70% 0.15 150)">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 1a11 11 0 1 0 0 22 11 11 0 0 0 0-22zm5 15.9c-.2.3-.6.4-.9.2-2.5-1.5-5.7-1.9-9.4-1-.4.1-.7-.1-.8-.5-.1-.4.1-.7.5-.8 4.1-.9 7.6-.5 10.4 1.2.3.2.4.6.2.9zm1.3-3c-.2.4-.7.5-1.1.3-2.9-1.8-7.3-2.3-10.7-1.2-.4.1-.9-.1-1-.5-.1-.4.1-.9.5-1 3.9-1.2 8.8-.6 12.1 1.4.4.2.5.7.2 1zm.1-3.1C15 8.8 9.3 8.6 6 9.6c-.5.2-1-.1-1.2-.6-.2-.5.1-1 .6-1.2 3.8-1.1 10.1-.9 14 1.4.5.3.6.9.3 1.4-.2.4-.9.6-1.3.3z"></path></svg>
           </a>`;
-  const artistBit = (s) => s.artist
+}
+// Shared heart used on both search-result rows and the Liked Songs page's
+// "from the web" section. Liked hearts drop the outline stroke (a solid
+// pink heart reads cleaner than pink-fill-plus-grey-outline), and whichever
+// heart was just clicked gets a one-shot pop animation (S.justLikedWeb is
+// cleared right after the render that consumes it, so it never replays on
+// an unrelated re-render).
+function webHeartIconHtml(s, onClick, title) {
+  const justPopped = S.justLikedWeb && s.link === S.justLikedWeb;
+  return `<span class="heart-btn${justPopped ? ' pop' : ''}" title="${esc(title)}" onclick='event.stopPropagation();${onClick}' style="display:flex;flex-shrink:0;padding:4px;cursor:pointer">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="${s.liked ? 'oklch(62% 0.2 340)' : 'none'}" stroke="${s.liked ? 'oklch(62% 0.2 340)' : 'oklch(75% 0.02 320)'}" stroke-width="1.8"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.6l-1-1a5.5 5.5 0 0 0-7.8 7.8l1 1L12 21l7.8-7.6 1-1a5.5 5.5 0 0 0 0-7.8z"></path></svg>
+          </span>`;
+}
+
+function webArtistBitHtml(s) {
+  return s.artist
     ? `<span style="cursor:pointer" onclick='event.stopPropagation();UI.openWebArtist(${jsArg(s.artist)}, ${jsArg(s.artistLink)})'>${esc(s.artist)}</span>`
     : '';
+}
+
+function webListHtml(pairs) {
+  const curWebKey = (S.queue[S.qi] || {}).webKey;
   return `<div style="display:flex;flex-direction:column;gap:2px">` + pairs.map(({ s, i }) => {
     const onSpotify = s.src === 'Spotify' && s.link; // real Spotify track link, not a search fallback
     return `
@@ -326,23 +346,45 @@ function webListHtml(pairs) {
           </div>
           <div style="flex:1;min-width:0">
             <div style="font-size:14px;font-weight:600;color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(s.title)}</div>
-            <div style="font-size:12.5px;color:oklch(65% 0.02 320);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${artistBit(s)}${s.album ? ' · ' + esc(s.album) : ''} · <span style="color:oklch(55% 0.06 330)">${s.src}</span>${s.preview ? '' : ' · <span style="color:oklch(55% 0.02 320)">no preview</span>'}</div>
+            <div style="font-size:12.5px;color:oklch(65% 0.02 320);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${webArtistBitHtml(s)}${s.album ? ' · ' + esc(s.album) : ''} · <span style="color:oklch(55% 0.06 330)">${s.src}</span>${s.preview ? '' : ' · <span style="color:oklch(55% 0.02 320)">no preview</span>'}</div>
           </div>
           <div style="font-size:12.5px;color:oklch(60% 0.02 320);flex-shrink:0;display:${isPhone() ? 'none' : 'block'}">${fmt(s.dur)}</div>
           ${s.localSong ? `<span title="Already on your server — play the full track" onclick="event.stopPropagation();UI.playWebLocal(${i})" style="display:flex;flex-shrink:0;padding:4px;cursor:pointer;color:oklch(72% 0.17 160)">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="9"></circle><polyline points="8 12 11 15 16 9"></polyline></svg>
           </span>` : ''}
-          <span title="Add to Liked Songs" onclick='event.stopPropagation();UI.likeWebSong(${i})' style="display:flex;flex-shrink:0;padding:4px;cursor:pointer">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="${s.liked ? 'oklch(62% 0.2 340)' : 'none'}" stroke="oklch(75% 0.02 320)" stroke-width="1.8"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.6l-1-1a5.5 5.5 0 0 0-7.8 7.8l1 1L12 21l7.8-7.6 1-1a5.5 5.5 0 0 0 0-7.8z"></path></svg>
-          </span>
-          ${ytIcon(i)}
-          ${onSpotify ? spIcon(s) : ''}
+          ${webHeartIconHtml(s, `UI.likeWebSong(${i})`, 'Add to Liked Songs')}
+          ${webYtIconHtml(s)}
+          ${onSpotify ? webSpIconHtml(s) : ''}
           <button class="iconbtn" style="padding:4px;flex-shrink:0" aria-label="More" onclick="UI.webMenu(${i}, event)">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.7"></circle><circle cx="12" cy="12" r="1.7"></circle><circle cx="19" cy="12" r="1.7"></circle></svg>
           </button>
         </div>`;
   }).join('') + `</div>
         <div style="color:oklch(50% 0.02 320);font-size:12px;padding:14px 4px">Web rows play a 30-second preview when one's available — full tracks open in YouTube / Spotify.</div>`;
+}
+
+function webLikedListHtml(items) {
+  if (!items.length) return '';
+  const curWebKey = (S.queue[S.qi] || {}).webKey;
+  return `<div class="sectitle" style="margin-top:26px">Liked from the web</div>
+      <div style="display:flex;flex-direction:column;gap:2px">` + items.map((rec, i) => {
+    const s = { ...rec, liked: true }; // everything in this list is, by definition, liked
+    const onSpotify = s.src === 'Spotify' && s.link;
+    return `
+        <div class="songrow ${curWebKey === s.preview ? 'playing' : ''}" style="${s.preview ? '' : 'cursor:default'}" onclick="${s.preview ? `UI.playLikedWebAt(${i})` : ''}">
+          <div style="width:40px;height:40px;border-radius:6px;background:oklch(20% 0.05 330);flex-shrink:0;overflow:hidden">
+            ${s.art ? `<img src="${esc(s.art)}" loading="lazy" style="width:100%;height:100%;object-fit:cover" onerror="this.remove()">` : ''}
+          </div>
+          <div style="flex:1;min-width:0">
+            <div style="font-size:14px;font-weight:600;color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(s.title)}</div>
+            <div style="font-size:12.5px;color:oklch(65% 0.02 320);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${webArtistBitHtml(s)}${s.album ? ' · ' + esc(s.album) : ''} · <span style="color:oklch(55% 0.06 330)">${s.src}</span>${s.preview ? '' : ' · <span style="color:oklch(55% 0.02 320)">no preview</span>'}</div>
+          </div>
+          <div style="font-size:12.5px;color:oklch(60% 0.02 320);flex-shrink:0;display:${isPhone() ? 'none' : 'block'}">${fmt(s.dur)}</div>
+          ${webHeartIconHtml(s, `UI.unlikeWebAt(${i})`, 'Remove from Liked Songs')}
+          ${webYtIconHtml(s)}
+          ${onSpotify ? webSpIconHtml(s) : ''}
+        </div>`;
+  }).join('') + `</div>`;
 }
 
 function volIcon() {

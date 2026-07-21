@@ -59,6 +59,27 @@ services:
     working_dir: /app
     command: ["python", "server.py"]
 
+  scripted-proxy:
+    # slim (glibc), not alpine (musl) — the script's own runtime needs
+    # (beyond a shell to run it) are unknown to this compose file, and glibc
+    # is the safer default for an arbitrary pre-built script. Swap the image,
+    # or add packages, if it needs something this doesn't have.
+    image: python:3.12-slim
+    container_name: scripted-proxy
+    restart: unless-stopped
+    environment:
+      SCRIPTED_PATH: /app/scripted-script
+    volumes:
+      - ./scripted-proxy:/app/proxy:ro
+      # Host path from settings.conf (SCRIPTED_PATH) — wherever the actual
+      # script lives on this machine, whatever it's actually named. No
+      # fallback default (unlike MUSIC_DIR above): if it's unset, this mounts
+      # /dev/null instead, so the container still starts and the proxy just
+      # fails that one request rather than blocking the rest of the stack.
+      - ${SCRIPTED_PATH:-/dev/null}:/app/scripted-script:ro
+    working_dir: /app/proxy
+    command: ["python", "server.py"]
+
   spookyfi-ui:
     image: nginx:alpine
     container_name: spookyfi-ui
@@ -74,3 +95,4 @@ services:
       - navidrome
       - spotify-proxy
       - lastfm-proxy
+      - scripted-proxy

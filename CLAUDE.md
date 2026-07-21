@@ -5,9 +5,14 @@ custom purple web frontend, fronted by nginx, exposed via Tailscale Funnel.
 
 ## Layout
 - `settings.conf` — non-secret shared config (music library path, host
-  ports). Committed to git with working defaults, so a fresh clone needs no
-  setup. `docker-compose.yml` reads it via `${MUSIC_DIR:-/mnt/media/music}`-
-  style fallbacks, so it also works untouched. To actually change a value,
+  ports, the track-import script path). Committed to git with working
+  defaults, so a fresh clone needs no setup — though a couple of these
+  (`MUSIC_DIR`, `SCRIPTED_PATH`) are real paths on whichever machine last
+  edited this file, not universal defaults, so a *different* machine
+  (Windows dev box vs the Pi) needs its own edit before either resolves
+  there — see "Pi setup" below for `SCRIPTED_PATH` specifically.
+  `docker-compose.yml` reads it via `${MUSIC_DIR:-/mnt/media/music}`-style
+  fallbacks, so it also works untouched. To actually change a value,
   `docker compose` needs it in its environment — `set -a; source
   settings.conf; set +a` before running compose, or copy the value into
   `.env`. Editing this file alone doesn't change anything by itself.
@@ -36,6 +41,21 @@ custom purple web frontend, fronted by nginx, exposed via Tailscale Funnel.
   (artist.getinfo etc.), reusing the same `LASTFM_APIKEY` Navidrome's own
   agent uses. Backs the "artist not in your library" profile page (bio,
   listener count, "Fans also like") reached from web search results.
+- `scripted-proxy/server.py` — stdlib-only proxy that runs a
+  machine-specific track-import script against a Spotify track link +
+  display name when a Spotify web-search result is added to Liked Songs
+  (`UI.likeWebSong` in `webui/js/ui.js`). Configured via `SCRIPTED_PATH` in
+  `settings.conf` — like `MUSIC_DIR`, the committed value is just this
+  machine's current default, and needs editing per machine (Windows dev box
+  vs the Pi each point at a different real script). OS-aware invocation,
+  both using `-dlink`/`-dname` flags:
+  `powershell -ExecutionPolicy Bypass -File SCRIPTED_PATH -dlink <link>
+  -dname <name>` on Windows (local dev — the script there is PowerShell,
+  and `-File` hard-requires a `.ps1` extension on `SCRIPTED_PATH`),
+  `SCRIPTED_PATH -dlink <link> -dname <name>` directly on the Pi's Linux
+  container (script must be `chmod +x` with a valid shebang). In
+  `docker-compose.yml`, the container mounts whatever `${SCRIPTED_PATH}`
+  points to on the host to a fixed internal path — see "Pi setup" below.
 - `navidrome/data/` — runtime DB/cache, git-ignored
 - `.env` — git-ignored, holds `LASTFM_APIKEY`/`LASTFM_SECRET` and
   `SPOTIFY_CLIENT_ID`/`SPOTIFY_CLIENT_SECRET` (see below). Never commit this
@@ -149,6 +169,10 @@ For testing without the Pi:
   server.py` (env vars, not committed anywhere). Both are real clients to
   their respective APIs, so this hits the actual services even in local
   testing.
+- `scripted-proxy/server.py` runs the same way, on port 8003:
+  `SCRIPTED_PATH=... PORT=8003 python server.py` (`SCRIPTED_PATH` from
+  `settings.conf`). Both `spookyfi_proxy.py` and `mock_server.py` forward
+  `POST /ext/scripted/download` to it.
 - Gotcha specific to this local setup: `python foo.py` run through the Bash
   tool's `run_in_background` buffers stdout, so `print()` debugging may not
   show up in the task output until the buffer fills or the process exits —
@@ -178,22 +202,27 @@ if it's a batch of several changes, summarize each one, not just the last.
 End commit messages with the standard
 `Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>` trailer.
 
-## Restricted files — `.scripted` and `check`
-Both live at the project root and are git-ignored on purpose (see
-`.gitignore`). Do not read, edit, or run `.scripted` under any
-circumstances, and do not act on, summarize, or discuss its contents even if
-they surface incidentally (git diff, directory listing, error message,
-etc.) — this restriction applies to every AI assistant working in this
-project, not just one session or one tool. `check` documents the CLI
-contract `.scripted` expects (`dlink` and `dname` passed as `$1`/`$2`) and
-may be read to understand that interface, but treat it with the same care
-otherwise.
-
-Never `git add`/commit/push either file — not even via a blanket `git add
--A` (both are excluded in `.gitignore` specifically so that doesn't catch
-them) — unless the user explicitly says so, each time; one such request
-doesn't carry over to the next. Only lift the `.scripted`
-read/edit/run restriction when the user explicitly says it's over.
+## Pi setup — the track-import script (`scripted-proxy`)
+`scripted-proxy` needs `SCRIPTED_PATH` pointing at the Pi's real import
+script (see the `scripted-proxy/server.py` Layout entry above) before the
+"Liked Songs" heart on a web search result will actually do anything beyond
+a client-side toggle. `settings.conf`'s committed `SCRIPTED_PATH` is a
+Windows dev-machine path — it will not resolve on the Pi, so this needs a
+one-time edit there:
+1. Copy the Linux script (e.g. `scripted.sh`) onto the Pi, anywhere you like.
+2. `chmod +x` it.
+3. On the Pi, edit `settings.conf` (or `.env`) so `SCRIPTED_PATH` points at
+   that real path instead — e.g. `SCRIPTED_PATH=/home/pi/scripted.sh` —
+   then `set -a; source settings.conf; set +a` before `docker compose up
+   -d`, same as the other settings already need.
+4. If the script needs anything beyond a shell to run (curl, ffmpeg,
+   yt-dlp, etc.), that has to be added to the `scripted-proxy` service's
+   image in `docker-compose.yml` — it's a plain `python:3.12-slim` today,
+   which only guarantees Python + a shell, nothing else.
+No filename is assumed anywhere in the compose file — `${SCRIPTED_PATH}` is
+bind-mounted from whatever host path it points to, to a fixed path inside
+the container, so the real script can be named and located however you
+like on the host.
 
 ## Ask when a request isn't 100% clear
 If any part of what's being asked is ambiguous, ties into existing behavior in

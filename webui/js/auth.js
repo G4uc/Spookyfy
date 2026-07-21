@@ -11,5 +11,6 @@ async function login(user, pass) {
   loadHistory();
   loadQueueState();
   loadCovers();
+  loadLikedWeb();
 }
 function logout() { localStorage.removeItem('sf-auth'); S.auth = null; render(); }

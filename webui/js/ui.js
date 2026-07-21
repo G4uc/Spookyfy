@@ -108,11 +108,10 @@ const UI = {
     copyText(link, 'Track link copied');
   },
   downloadWeb: (i) => { const s = (S.webRes || [])[i]; S.menu = null; render(); if (s && s.preview) triggerDownload(s.preview, (s.artist ? s.artist + ' - ' : '') + (s.title || 'preview') + ' (preview)'); },
-  openYouTube: async (i) => {
-    const s = (S.webRes || [])[i];
+  openYouTube: async (artist, title) => {
     S.menu = null;
-    if (!s) return;
-    const query = ((s.artist || '') + ' ' + s.title).trim();
+    const query = ((artist || '') + ' ' + (title || '')).trim();
+    if (!query) return;
     const searchUrl = 'https://www.youtube.com/results?search_query=' + encodeURIComponent(query);
     const w = window.open('about:blank', '_blank'); // open synchronously so it isn't popup-blocked
     try {
@@ -324,13 +323,44 @@ const UI = {
   likeWebSong: (i) => {
     const s = (S.webRes || [])[i];
     if (!s) return;
-    s.liked = !s.liked; // visual only for now
-    // TODO: a browser can't run a shell script directly — once there's a
-    // script in the Spookyfy project dir to handle this (e.g. download/
-    // import the track into the library), call it here the same way
-    // spotify-proxy/lastfm-proxy are called: a fetch() to a small backend
-    // endpoint that runs the script server-side and returns the result.
+    s.liked = !s.liked;
+    if (s.link) {
+      if (s.liked) {
+        S.justLikedWeb = s.link;
+        if (!S.likedWeb.some(w => w.link === s.link)) {
+          S.likedWeb.unshift({ link: s.link, title: s.title, artist: s.artist, album: s.album, art: s.art, dur: s.dur, src: s.src, artistLink: s.artistLink, preview: s.preview });
+        }
+      } else {
+        S.likedWeb = S.likedWeb.filter(w => w.link !== s.link);
+      }
+      saveLikedWeb();
+    }
     render();
+    S.justLikedWeb = null; // one-shot pop animation — don't replay on later unrelated renders
+    if (s.liked && s.src === 'Spotify' && s.link) {
+      const name = (s.artist ? s.artist + ' - ' : '') + (s.title || 'track');
+      fetch('/ext/scripted/download', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ link: s.link, name }),
+      }).then((r) => {
+        if (!r.ok) toast('Import failed to start');
+      }).catch(() => toast('Import failed to start'));
+    }
+  },
+  unlikeWebAt: (i) => {
+    const w = (S.likedWeb || [])[i];
+    if (!w) return;
+    S.likedWeb.splice(i, 1);
+    saveLikedWeb();
+    const match = (S.webRes || []).find(r => r.link === w.link);
+    if (match) match.liked = false;
+    render();
+  },
+  playLikedWebAt: (i) => {
+    const w = (S.likedWeb || [])[i];
+    if (!w || !w.preview) return;
+    playQueue([{ id: null, webKey: w.preview, title: w.title + ' (preview)', artist: w.artist, album: w.album, streamOverride: w.preview, coverOverride: w.art }], 0);
   },
   nav: (id) => {
     // 'radios' isn't in NAV_MAIN (moved to the account menu to keep the

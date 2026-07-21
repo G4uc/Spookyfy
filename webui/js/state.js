@@ -10,6 +10,7 @@ const S = {
   artistDetail: null,  // artist page: {artist, topSongs, albums}
   webArtistDetail: null, // external (non-library) artist page: {name, image, bio, similar, spotifyLink}
   searchRes: null, searchReturn: null, webRes: null, webLoading: false, dzExtra: [], dzShown: false, spotifyStatus: 'ok',
+  likedWeb: [], justLikedWeb: null, // web-search "Liked Songs" (persisted client-side, not real library songs)
   q: '', activeGenres: [],
   accountOpen: false, albumsExpanded: true, playlistsExpanded: true,
   sidebarOpen: false, sidebarCollapsed: false, queueOpen: false, nowPlayingOpen: false,

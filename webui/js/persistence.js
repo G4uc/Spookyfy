@@ -67,6 +67,19 @@ function saveCoverEntry(kind, id, dataUrl) {
 }
 function customCover(kind, id) { return (S.covers || {})[kind + ':' + id] || null; }
 
+/* ================= liked web songs (per-user, persisted) ================= */
+// Web-search results aren't real library songs, so they can't go through
+// Subsonic's starred-songs API — this is a separate client-side list, shown
+// as its own section on the Liked Songs page.
+function loadLikedWeb() {
+  if (!S.auth) { S.likedWeb = []; return; }
+  try { S.likedWeb = JSON.parse(localStorage.getItem('sf-likedweb-' + S.auth.u)) || []; } catch (e) { S.likedWeb = []; }
+}
+function saveLikedWeb() {
+  if (!S.auth) return;
+  try { localStorage.setItem('sf-likedweb-' + S.auth.u, JSON.stringify(S.likedWeb)); } catch (e) {}
+}
+
 /* ================= shown public playlists (per-user, persisted) ================= */
 function loadShownPublicIds() {
   if (!S.auth) return new Set();
