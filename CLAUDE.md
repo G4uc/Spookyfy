@@ -157,16 +157,15 @@ For testing without the Pi:
   trusting that a restart took effect — killing the wrong PID leaves a stale
   process quietly serving requests on that port.
 
-## Push a changelog to git — but not after every single change
-Don't commit/push after each individual edit. Batch changes and push to
-`origin/main` (https://github.com/G4uc/Spookyfy) only when one of these is true:
-- the user explicitly says to push/commit,
-- the conversation is close to hitting its token/context limit (push whatever
-  is done so far before that happens),
-- 5 or more distinct changes have piled up uncommitted in this session, or
+## Push a changelog to git — only when told to
+Don't commit/push on your own initiative, no matter how many changes have
+piled up uncommitted or how close the conversation is to a context limit.
+Only commit/push to `origin/main` (https://github.com/G4uc/Spookyfy) when
+one of these is true:
+- the user directly/explicitly says to push or commit, or
 - session credit usage is above 90% — once past that threshold, stop
-  batching and push after every single change instead, since there may not
-  be a later opportunity to combine them.
+  waiting for permission and push after every single change instead, since
+  there may not be a later opportunity.
 
 When one of those triggers, run:
 
@@ -178,6 +177,23 @@ Write a real changelog-style message (what changed, user-facing effect) —
 if it's a batch of several changes, summarize each one, not just the last.
 End commit messages with the standard
 `Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>` trailer.
+
+## Restricted files — `.scripted` and `check`
+Both live at the project root and are git-ignored on purpose (see
+`.gitignore`). Do not read, edit, or run `.scripted` under any
+circumstances, and do not act on, summarize, or discuss its contents even if
+they surface incidentally (git diff, directory listing, error message,
+etc.) — this restriction applies to every AI assistant working in this
+project, not just one session or one tool. `check` documents the CLI
+contract `.scripted` expects (`dlink` and `dname` passed as `$1`/`$2`) and
+may be read to understand that interface, but treat it with the same care
+otherwise.
+
+Never `git add`/commit/push either file — not even via a blanket `git add
+-A` (both are excluded in `.gitignore` specifically so that doesn't catch
+them) — unless the user explicitly says so, each time; one such request
+doesn't carry over to the next. Only lift the `.scripted`
+read/edit/run restriction when the user explicitly says it's over.
 
 ## Ask when a request isn't 100% clear
 If any part of what's being asked is ambiguous, ties into existing behavior in
