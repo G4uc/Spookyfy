@@ -14,3 +14,9 @@ music-test/
 # Python bytecode cache
 __pycache__/
 *.pyc
+
+# User-restricted files — never committed/pushed without explicit go-ahead,
+# each time, no matter what else is being pushed. Not to be opened, edited,
+# or run by any AI assistant either.
+.scripted
+check
