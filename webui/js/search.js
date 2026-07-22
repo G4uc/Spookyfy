@@ -47,6 +47,13 @@ function parseCsvLine(line) {
   out.push(cur);
   return out;
 }
+// Exportify (and similar tools) join multiple artists on a track into one
+// field with ';' (its actual separator — confirmed against a real exported
+// CSV) or sometimes ',' or '/'. Taking just the first for matching/searching
+// mirrors how webSearch() already only uses x.artists[0].name from Spotify's
+// own multi-artist array — a query or fuzzy-match built from the raw
+// semicolon-joined blob is noisier than just the primary artist.
+function primaryArtist(s) { return (s || '').split(/[;,/]/)[0].trim(); }
 // Parses a pasted/uploaded playlist export — an Exportify-style CSV, a plain
 // JSON array of track objects, or a manual "Artist - Title" per line — into
 // a flat {title, artist, album} list. Column/key names are matched loosely
@@ -64,7 +71,7 @@ function parsePlaylistExport(text) {
       if (Array.isArray(arr)) {
         return arr.map(o => ({
           title: o.title || o.name || o.track || o['Track Name'] || o.Title || '',
-          artist: o.artist || o.artists || o['Artist Name(s)'] || o['Artist Name'] || o.Artist || '',
+          artist: primaryArtist(o.artist || o.artists || o['Artist Name(s)'] || o['Artist Name'] || o.Artist || ''),
           album: o.album || o['Album Name'] || o.Album || '',
         })).filter(r => r.title);
       }
@@ -82,15 +89,60 @@ function parsePlaylistExport(text) {
     if (titleCol >= 0) {
       return rows.slice(1).map(r => ({
         title: (r[titleCol] || '').trim(),
-        artist: (artistCol >= 0 ? r[artistCol] : '').trim(),
+        artist: primaryArtist(artistCol >= 0 ? r[artistCol] : ''),
         album: (albumCol >= 0 ? r[albumCol] : '').trim(),
       })).filter(r => r.title);
     }
   }
   return lines.map(l => {
     const m = l.match(/^(.*?)\s[-–]\s(.*)$/);
-    return m ? { title: m[2].trim(), artist: m[1].trim(), album: '' } : { title: l.trim(), artist: '', album: '' };
+    return m ? { title: m[2].trim(), artist: primaryArtist(m[1]), album: '' } : { title: l.trim(), artist: '', album: '' };
   }).filter(r => r.title);
+}
+// Resolves one {title, artist} row from a playlist export to a real Spotify
+// track via /ext/spotify/search — the Search endpoint isn't affected by the
+// Playlist Details/Items restriction (see the "Spotify integration gotcha"
+// in CLAUDE.md), so this is how a file-imported track that isn't in the
+// library yet gets real metadata (same shape webSearch()'s own Spotify
+// results use) without ever touching the blocked playlist endpoint or
+// running the import script — that only happens if/when the user actually
+// clicks to import it. Requires both a title AND artist match (not just the
+// top hit) so the wrong song never gets shown/downloaded under the right
+// one's name.
+async function findSpotifyTrack(title, artist) {
+  const q = `${artist ? artist + ' ' : ''}${title}`.trim();
+  if (!q) return null;
+  try {
+    const r = await fetch('/ext/spotify/search?' + new URLSearchParams({ q, type: 'track', limit: 10 })).then(x => x.json());
+    const items = (r && r.tracks && r.tracks.items) || [];
+    for (const x of items) {
+      const artistName = x.artists && x.artists[0] && x.artists[0].name;
+      const titleMatch = normTrack(x.name) === normTrack(title);
+      const artistMatch = !artist || (artistName && (normTrack(artistName).includes(normTrack(artist)) || normTrack(artist).includes(normTrack(artistName))));
+      if (titleMatch && artistMatch) {
+        return {
+          title: x.name, artist: artistName, album: x.album && x.album.name,
+          art: x.album && x.album.images && x.album.images[0] && x.album.images[0].url,
+          link: x.external_urls && x.external_urls.spotify,
+          dur: Math.round((x.duration_ms || 0) / 1000),
+          artistLink: x.artists && x.artists[0] && x.artists[0].external_urls && x.artists[0].external_urls.spotify,
+        };
+      }
+    }
+  } catch (e) {}
+  return null;
+}
+// Backfills a 30-second preview for a resolved Spotify track the same way
+// webSearch() does for its own results — Spotify's API gives no preview audio
+// for new apps, so it's a best-effort Deezer search matched by normTrack
+// title equality. Returns null (not an error) if Deezer has nothing or the
+// request fails; the row just shows "no preview" like any other web result.
+async function findDeezerPreview(title, artist) {
+  try {
+    const r = await fetch('/ext/deezer/search?' + new URLSearchParams({ q: `${artist ? artist + ' ' : ''}${title}`.trim(), limit: 5 })).then(x => x.json());
+    const hit = ((r && r.data) || []).find(x => normTrack(x.title) === normTrack(title) && x.preview);
+    return hit ? hit.preview : null;
+  } catch (e) { return null; }
 }
 async function webSearch() {
   const q = S.q.trim();
@@ -219,7 +271,15 @@ async function checkImportsAgainstLibrary() {
     if (!match) continue;
     S.importing.delete(link);
     saveImporting();
-    if (webItem) webItem.localSong = match;
+    if (webItem) {
+      webItem.localSong = match;
+      // webItem may be a track inside a persisted file-imported playlist
+      // (S.webRes is reassigned to S.spotifyPl.tracks while that view is
+      // open — see renderView's spotifyPlaylist branch) — same object
+      // reference, so the mutation above already applies; this just makes
+      // sure the checkmark survives a refresh instead of only living in memory.
+      if (S.filePlaylists.some(p => p.tracks && p.tracks.includes(webItem))) saveFilePlaylists();
+    }
     if (likedRec) {
       syncLocalFav(match, true);
       if (!likedRec.localSong) { likedRec.localSong = match; saveLikedWeb(); }

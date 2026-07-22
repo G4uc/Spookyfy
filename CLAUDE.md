@@ -93,27 +93,41 @@ remove songs, all via in-app UI), in-app radio-station management
 (create/edit/delete, admin-only), a song ⋯ context menu (favourite, queue,
 radio, share, download, add to playlist), a queue side panel, and a lyrics
 side panel (synced line-by-line when available via the lyrics plugin, plain
-text fallback, empty state otherwise). **Spotify playlist import (currently
-disabled)**: the "+ New playlist" modal's "Spotify" tab was removed from
-`modalHtml()` (`webui/js/components.js`) — confirmed empirically that
-Spotify's Feb 2026 Developer Mode now 403s the Playlist Details/Items
-endpoints for *every* playlist under Client Credentials, not just private
-ones (see "Spotify integration gotcha" below), so pasting a link never worked. The rest of the plumbing is still in place, dormant, ready to
-re-wire once real Spotify user OAuth exists: `UI.importSpotify` opens an
-in-app `spotifyPlaylist` view (Spotify tracks rendered with the same
-`webListHtml` rows as web search) via the proxy's `/playlist` endpoint; every
-playlist page (local Navidrome *and*, once re-enabled, imported Spotify) would
-carry three header buttons built by `playlistActionsHtml`
-(`webui/js/components.js`): **Like** favourites the playlist itself
-(client-side, since Subsonic has no playlist-star API — stored per-user in
-`sf-likedpl-<user>`, keyed `nd:<id>` / `sp:<id>`), and on a Spotify playlist
-would additionally import every track; **Cloud Download** runs the import
-script for every track one at a time (Spotify playlists only — local tracks
-are already in the library); **Download** is disabled for now (future: zip
-export on desktop, on-device
-save in the planned `.apk`). The like/heart control is one shared component
-(`heartBtnHtml`) used identically on song rows, the player bar, now-playing,
-and web/search rows. Autoplay keeps similar music playing
+text fallback, empty state otherwise). **Spotify playlist import**: the live
+version — paste a Spotify playlist link and fetch it straight from Spotify's
+Playlist API — is disabled: the "Spotify" tab that used to do this was
+removed from `modalHtml()` (`webui/js/components.js`), since Spotify's Feb
+2026 Developer Mode now 403s the Playlist Details/Items endpoints for *every*
+playlist under Client Credentials, not just private ones (confirmed
+empirically — see "Spotify integration gotcha" below); real playlist reads
+need full Spotify user OAuth, which doesn't exist here yet. In its place, an
+**"Import" tab** covers the "Export Metadata + Match to Your Library"
+workaround: paste/upload a playlist export (Exportify CSV, a JSON track list,
+or manual "Artist - Title" lines — `parsePlaylistExport` in `webui/js/search.js`,
+tolerant of Exportify's actual `;`-joined multi-artist field via
+`primaryArtist`) and each row is either matched against the real library
+(`findLocalMatch`, same fuzzy matcher web search uses) or resolved to real
+Spotify metadata + a best-effort Deezer preview (`findSpotifyTrack`/
+`findDeezerPreview` — Search still works, unlike Playlist Details/Items).
+Either way it builds the same in-app `spotifyPlaylist` view the live feature
+used to (`S.spotifyPl`, Spotify tracks rendered with the same `webListHtml`
+rows as web search) — see `UI.importFromFile`/`importPlaylistFromExport` in
+`webui/js/ui.js` — *without* ever running the import script itself; the user
+decides what to actually download from there. Every playlist page (local
+Navidrome and Spotify/file-imported alike) carries three header buttons built
+by `playlistActionsHtml` (`webui/js/components.js`): **Like** favourites the
+playlist itself (client-side, since Subsonic has no playlist-star API —
+stored per-user in `sf-likedpl-<user>`, keyed `nd:<id>` / `sp:<id>`), and on a
+Spotify/file-imported one additionally imports every track; **Cloud Download**
+runs the import script for every not-yet-owned track one at a time (the
+script itself can only run one at a time — `importPlaylistTracks` in
+`webui/js/ui.js` skips, rather than re-queues, anything already mid-import
+via `S.importing`, so the same track never gets downloaded twice from two
+different entry points); **Download** is disabled for now (future: zip
+export on desktop, on-device save in the planned `.apk`). The like/heart
+control is one shared component (`heartBtnHtml`) used identically on song
+rows, the player bar, now-playing, and web/search rows. Autoplay keeps
+similar music playing
 when the queue ends; "Start radio" seeds a fresh queue from any song/album/
 artist. Album and playlist covers can be replaced with your own photo —
 upload, drag-to-pan/zoom-to-crop in a built-in tool (canvas-based, no
@@ -183,8 +197,10 @@ swallowing it into a generic 502, so it should show up in the browser
 Network tab. The same Developer Mode restrictions also block the Playlist
 Details/Items endpoints entirely under Client Credentials — confirmed against
 several playlist links, including genuinely public ones (403/404 straight
-from Spotify) — which is why Spotify playlist import is currently disabled
-(see "What's implemented" above).
+from Spotify) — which is why *live* Spotify playlist import (pasting a link)
+is disabled; the Search endpoint used by `findSpotifyTrack` (file-based
+playlist import's Spotify fallback) is unaffected (see "What's implemented"
+above).
 
 ## Working notes (Pi)
 - Navidrome watches `MUSIC_DIR` for filesystem changes and scans

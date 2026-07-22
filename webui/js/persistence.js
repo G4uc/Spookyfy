@@ -122,11 +122,14 @@ function saveShownPublicIds(ids) {
 // Lets a refresh land you back where you were instead of always on Home.
 // Search is deliberately never persisted — it's a transient overlay, not a
 // place you'd want to reopen to an empty box.
-// 'spotifyPlaylist' deliberately excluded — the modal tab that reached it is
-// disabled (see components.js modalHtml), and excluding it here means a view
-// persisted from before that change is rejected wholesale on load instead of
-// being restored and immediately re-firing its now-blocked playlist fetch.
 const VIEW_KINDS = ['home', 'albums', 'album', 'artists', 'artist', 'webartist', 'liked', 'radios', 'shares', 'playlist'];
+// 'spotifyPlaylist' isn't in VIEW_KINDS above — a *live* one (pasted link)
+// would just re-fire its now-blocked playlist fetch on restore, so those are
+// rejected outright. A *file-imported* one (v.fileImport, see
+// UI.importFromFile in ui.js) is fine to restore though — its tracks live in
+// S.filePlaylists (persisted separately), not fetched from Spotify at all —
+// so it gets a special-cased pass here instead of blanket exclusion.
+function isValidView(v) { return !!v && (v.kind === 'spotifyPlaylist' ? !!v.fileImport : VIEW_KINDS.includes(v.kind)); }
 function saveViewState() {
   if (!S.auth) return;
   let view = S.view;
@@ -138,9 +141,22 @@ function loadViewState() {
   if (!S.auth) return;
   try {
     const raw = JSON.parse(localStorage.getItem('sf-view-' + S.auth.u));
-    if (!raw || !raw.view || !VIEW_KINDS.includes(raw.view.kind)) return;
-    if (!Array.isArray(raw.stack) || !raw.stack.every(v => v && VIEW_KINDS.includes(v.kind))) return;
+    if (!raw || !isValidView(raw.view)) return;
+    if (!Array.isArray(raw.stack) || !raw.stack.every(isValidView)) return;
     S.view = raw.view;
     viewStack = raw.stack;
   } catch (e) {}
+}
+
+/* ================= file-based playlist imports (per-user, persisted) ================= */
+// See UI.importFromFile/importPlaylistFromExport in ui.js — each entry is the
+// same shape as a live-fetched S.spotifyPl, so it survives a refresh and
+// shows up in the sidebar without needing to re-upload/paste the export.
+function loadFilePlaylists() {
+  if (!S.auth) { S.filePlaylists = []; return; }
+  try { S.filePlaylists = JSON.parse(localStorage.getItem('sf-fileplaylists-' + S.auth.u)) || []; } catch (e) { S.filePlaylists = []; }
+}
+function saveFilePlaylists() {
+  if (!S.auth) return;
+  try { localStorage.setItem('sf-fileplaylists-' + S.auth.u, JSON.stringify(S.filePlaylists)); } catch (e) {}
 }

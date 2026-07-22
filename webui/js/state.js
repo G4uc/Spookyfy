@@ -10,6 +10,8 @@ const S = {
   artistDetail: null,  // artist page: {artist, topSongs, albums}
   webArtistDetail: null, // external (non-library) artist page: {name, image, bio, similar, spotifyLink}
   spotifyPl: null,     // imported Spotify playlist view: {id, name, owner, image, total, tracks[]} or {error}
+  filePlaylists: [],   // persisted file-based playlist imports: {id, name, owner, image, total, tracks[], createdAt}[]
+  // — same shape as spotifyPl, shown in the sidebar, rehydrated into spotifyPl by id (see loadView in data.js)
   searchRes: null, searchReturn: null, webRes: null, webLoading: false, dzExtra: [], dzShown: false, spotifyStatus: 'ok',
   likedWeb: [], justLikedWeb: null, // web-search "Liked Songs" (persisted client-side, not real library songs)
   importing: new Map(), // link -> timeout deadline ms, running through .scripted awaiting a local match

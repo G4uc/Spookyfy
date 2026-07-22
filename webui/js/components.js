@@ -248,12 +248,17 @@ function modalHtml() {
     // In the meantime, the "Import" tab below covers the "Export Metadata +
     // Match to Your Library" workaround: paste/upload a playlist export
     // (Exportify CSV, a JSON track list, or manual "Artist - Title" lines —
-    // see parsePlaylistExport in search.js) and it's matched against songs
-    // already in your tagged library (same fuzzy matcher web search uses),
-    // then a real playlist is created from whatever matched. It never talks
-    // to Spotify itself, so it isn't subject to the restriction above — but
-    // it only finds tracks that are already imported/tagged (Exportify for
-    // the export, Picard/beets for tagging — see CLAUDE.md).
+    // see parsePlaylistExport in search.js). Tracks already in the library
+    // (same fuzzy matcher web search uses) get the real "already on your
+    // server" checkmark; everything else is resolved to real Spotify
+    // metadata + a best-effort Deezer preview via findSpotifyTrack/
+    // findDeezerPreview (Search still works, unlike Playlist Details/Items).
+    // This never runs the import script itself — it opens an in-app
+    // "Spotify playlist" view (S.spotifyPl, same rows/Like/Cloud Download
+    // buttons a live-fetched one would have — see importPlaylistFromExport
+    // in ui.js), so the user decides what to actually download and when,
+    // one track (or the whole thing, one at a time) via that page, same as
+    // for a real Spotify playlist.
     const fileTabBody = `
       <input id="sf-file-name" placeholder="Playlist name" style="${inputStyle}" />
       <label style="display:block;text-align:center;background:transparent;border:1px dashed oklch(40% 0.04 330);color:oklch(75% 0.02 320);padding:9px 0;border-radius:10px;font-size:12.5px;font-weight:600;cursor:pointer;margin-bottom:10px">
@@ -261,7 +266,7 @@ function modalHtml() {
         <input type="file" id="sf-file-input" accept=".csv,.json,.txt" style="display:none" onchange="UI.handleImportFile(event)">
       </label>
       <textarea id="sf-file-text" placeholder="...or paste an Exportify CSV, a JSON track list, or one &quot;Artist - Title&quot; per line" style="${inputStyle};height:90px;resize:vertical;font-family:inherit;font-size:12.5px"></textarea>
-      <div style="font-size:11.5px;color:oklch(58% 0.02 320);margin:2px 0 18px;line-height:1.5">Matches each track against your library by title/artist — tracks not tagged/imported yet won't be found. Export from <a href="https://exportify.net" target="_blank" rel="noopener" style="color:oklch(70% 0.15 330)">exportify.net</a>, tag with Picard/beets, then import here.</div>
+      <div style="font-size:11.5px;color:oklch(58% 0.02 320);margin:2px 0 18px;line-height:1.5">Opens as a playlist page showing what's already in your library and what isn't — use the Cloud Download button there to fetch the rest, one at a time. Export from <a href="https://exportify.net" target="_blank" rel="noopener" style="color:oklch(70% 0.15 330)">exportify.net</a> (or paste "Artist - Title" lines) to get a list.</div>
       <div style="display:flex;justify-content:flex-end;gap:10px">
         <button onclick="UI.closeModal()" style="background:transparent;border:1px solid oklch(35% 0.03 320);color:#fff;padding:9px 18px;border-radius:18px;font-weight:700;font-size:13px;cursor:pointer">Cancel</button>
         <button onclick="UI.importFromFile()" style="background:oklch(60% 0.2 340);border:none;color:#fff;padding:9px 18px;border-radius:18px;font-weight:700;font-size:13px;cursor:pointer">Import</button>

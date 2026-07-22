@@ -2,68 +2,90 @@
 /* ================= UI actions ================= */
 // Fire the import script for every Spotify-linked track in a list, one at a
 // time (awaited in order; the scripted-proxy also serializes server-side, so
-// a whole playlist never spawns a swarm of concurrent downloads). With
-// {like:true} each track is also added to the client-side Liked Songs list —
-// this is what the playlist "Like" and "Cloud Download" buttons call.
+// a whole playlist never spawns a swarm of concurrent downloads — the script
+// itself can only run one song at a time). With {like:true} each track is
+// also added to the client-side Liked Songs list — this is what the playlist
+// "Like" and "Cloud Download" buttons call. Skips (rather than re-firing)
+// any track already mid-import elsewhere (S.importing, keyed by link) so the
+// same track never gets downloaded twice from two different entry points.
 async function importPlaylistTracks(tracks, opts) {
   opts = opts || {};
-  const list = (tracks || []).filter(t => t && t.link && t.src === 'Spotify');
+  const list = (tracks || []).filter(t => t && t.link && t.src === 'Spotify' && !t.localSong);
   if (!list.length) { toast('No importable Spotify tracks here'); return; }
-  let done = 0, failed = 0;
+  let started = 0, skipped = 0, failed = 0;
   for (const t of list) {
     const name = (t.artist ? t.artist + ' - ' : '') + (t.title || 'track');
     if (opts.like && !S.likedWeb.some(w => w.link === t.link)) {
       S.likedWeb.unshift({ link: t.link, title: t.title, artist: t.artist, album: t.album, art: t.art, dur: t.dur, src: t.src, artistLink: t.artistLink, preview: t.preview });
       t.liked = true;
     }
-    try { const r = await importTrack(t.link, name); if (!r.ok) failed++; } catch (e) { failed++; }
-    done++;
-    toast(`Importing ${done}/${list.length}…`);
+    if (S.importing.has(t.link)) { skipped++; continue; }
+    S.importing.set(t.link, Date.now() + importTimeoutMs(t.dur));
+    try {
+      const r = await importTrack(t.link, name);
+      if (!r.ok) { S.importing.delete(t.link); failed++; continue; }
+    } catch (e) { S.importing.delete(t.link); failed++; continue; }
+    started++;
+    saveImporting();
+    toast(`Importing ${started}/${list.length - skipped}…`);
   }
+  ensureImportPoll();
   if (opts.like) { saveLikedWeb(); render(); }
-  toast(failed ? `Queued ${done - failed}/${list.length} for import (${failed} failed)` : `Queued ${list.length} track${list.length === 1 ? '' : 's'} — importing one at a time`);
+  const parts = [];
+  if (started) parts.push(`${started} queued`);
+  if (skipped) parts.push(`${skipped} already in progress`);
+  if (failed) parts.push(`${failed} failed`);
+  toast(parts.length ? parts.join(', ') : 'Nothing to import');
 }
 // Matches a parsed export list (parsePlaylistExport in search.js) against the
 // real library with the same fuzzy title/artist matcher web search uses to
-// flag "already in your library", then creates a real Navidrome playlist from
-// whatever matched. This is the "create playlist" step of the Export
-// Metadata + Match to Your Library workflow (see CLAUDE.md) — the export
-// (Exportify) and tagging (Picard/beets) steps happen outside the app, since
-// a track has to actually be in your tagged library before Navidrome (and
-// this matcher) can find it at all.
+// flag "already in your library" — matched rows get the "already on your
+// server" checkmark and play the real file. Everything else is resolved to
+// real Spotify metadata (+ a best-effort Deezer preview, same as web search)
+// via findSpotifyTrack/findDeezerPreview — the Search endpoint, unlike
+// Playlist Details/Items, still works (see the "Spotify integration gotcha"
+// in CLAUDE.md). This never runs the import script itself: it builds an
+// in-app "Spotify playlist" view (S.spotifyPl, same webListHtml rows +
+// Like/Cloud Download header buttons as a live-fetched one), persisted in
+// S.filePlaylists so it survives a refresh and shows up in the sidebar (see
+// UI.openFilePlaylist below) — the user decides what to actually download,
+// one track (or the whole thing) at a time, exactly like they would for a
+// real Spotify playlist.
 async function importPlaylistFromExport(name, rows) {
   toast(`Matching ${rows.length} track${rows.length === 1 ? '' : 's'} against your library…`);
-  const matchedIds = [];
-  const unmatched = [];
+  const tracks = [];
   for (const row of rows) {
     let songs = [];
     try {
       const r = await sub('search3', { query: row.title, artistCount: 0, albumCount: 0, songCount: 10 });
       songs = (r.searchResult3 && r.searchResult3.song) || [];
     } catch (e) {}
-    const hit = findLocalMatch(songs, row.title, row.artist);
-    if (hit) matchedIds.push(hit.id);
-    else unmatched.push(row.artist ? `${row.artist} - ${row.title}` : row.title);
-  }
-  if (unmatched.length) console.log('Not found in your library:', unmatched);
-  if (!matchedIds.length) {
-    toast(`None of ${rows.length} tracks were found in your library yet`);
-    return;
-  }
-  try {
-    await sub('createPlaylist', { name });
-    await loadSidebar();
-    const created = S.playlists.find(p => p.name === name);
-    if (!created) { toast('Playlist created, but could not add tracks'); return; }
-    for (const id of matchedIds) {
-      await sub('updatePlaylist', { playlistId: created.id, songIdToAdd: id }).catch(() => {});
+    const local = findLocalMatch(songs, row.title, row.artist);
+    if (local) {
+      tracks.push({
+        src: 'Library', title: local.title, artist: local.artist, album: local.album,
+        art: local.coverArt ? coverUrl(local.coverArt, 300) : null, dur: local.duration,
+        link: null, preview: null, localSong: local, liked: false,
+      });
+      continue;
     }
-    await loadSidebar();
-    toast(`Created "${name}" — ${matchedIds.length}/${rows.length} matched${unmatched.length ? ` (${unmatched.length} not found, see console)` : ''}`);
-    UI.openPlaylist(created);
-  } catch (e) {
-    toast('Could not create playlist');
+    const sp = await findSpotifyTrack(row.title, row.artist);
+    if (!sp || !sp.link) continue; // not in the library and not on Spotify either — nothing to show
+    tracks.push({
+      src: 'Spotify', title: sp.title, artist: sp.artist, album: sp.album, art: sp.art,
+      link: sp.link, artistLink: sp.artistLink, dur: sp.dur,
+      preview: await findDeezerPreview(sp.title, sp.artist),
+      localSong: null, liked: S.likedWeb.some(w => w.link === sp.link),
+    });
   }
+  if (!tracks.length) { toast(`None of ${rows.length} tracks were found in your library or on Spotify`); return; }
+  const inLibrary = tracks.filter(t => t.localSong).length;
+  const pl = { id: 'file:' + Date.now(), name, owner: S.auth.u, image: (tracks.find(t => t.art) || {}).art || null, total: tracks.length, tracks, createdAt: Date.now() };
+  S.filePlaylists.push(pl);
+  saveFilePlaylists();
+  S.spotifyPl = pl;
+  toast(`"${name}" — ${tracks.length}/${rows.length} found${inLibrary ? ` (${inLibrary} already in your library)` : ''}`);
+  go({ kind: 'spotifyPlaylist', nav: null, spid: pl.id, fileImport: true });
 }
 const UI = {
   toggleSidebar: () => {
@@ -495,6 +517,14 @@ const UI = {
     else go({ kind: 'albums', nav: id });
   },
   openPlaylist: (pl) => go({ kind: 'playlist', nav: null, playlist: pl }),
+  openFilePlaylist: (id) => go({ kind: 'spotifyPlaylist', nav: null, spid: id, fileImport: true }),
+  removeFilePlaylist: () => {
+    const id = S.spotifyPl && S.spotifyPl.id;
+    if (!id) return;
+    S.filePlaylists = S.filePlaylists.filter(p => p.id !== id);
+    saveFilePlaylists();
+    go({ kind: 'home', nav: 'home' });
+  },
   openArtist: (ar) => { if (ar && ar.id) go({ kind: 'artist', nav: 'artists', artist: ar }); },
   openWebArtist: async (name, spotifyLink) => {
     if (!name) return;

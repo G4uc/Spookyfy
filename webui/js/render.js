@@ -115,14 +115,25 @@ function render() {
             <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" style="transform:rotate(${S.playlistsExpanded ? 0 : -90}deg);transition:transform .15s"><polyline points="6 9 12 15 18 9"></polyline></svg>
           </div>
         </div>`}
-        ${S.playlistsExpanded || rail ? visiblePlaylists.map(pl => rail ? `
+        ${S.playlistsExpanded || rail ? ((visiblePlaylists.map(pl => rail ? `
           <div class="plitem ${v.kind === 'playlist' && v.playlist.id === pl.id ? 'active' : ''}" title="${esc(pl.name)}" style="justify-content:center;padding:6px 0" onclick='UI.openPlaylist(${jsArg({ id: pl.id, name: pl.name })})'>
             <span style="width:28px;height:28px;border-radius:50%;background:oklch(30% 0.14 340);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;color:#fff;flex-shrink:0">${esc((pl.name || '?')[0].toUpperCase())}</span>
           </div>` : `
           <div class="plitem ${v.kind === 'playlist' && v.playlist.id === pl.id ? 'active' : ''}" onclick='UI.openPlaylist(${jsArg({ id: pl.id, name: pl.name })})'>
             <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(pl.name)}${pl.owner !== S.auth.u ? ' <span style=\"color:oklch(55% 0.02 320);font-weight:400\">(shared)</span>' : ''}</span>
             <span style="font-size:11px;color:oklch(55% 0.02 320);flex-shrink:0">${pl.songCount || 0}</span>
-          </div>`).join('') || (rail ? '' : '<div style="padding:4px 20px;font-size:12.5px;color:oklch(50% 0.02 320)">No playlists yet</div>') : ''}
+          </div>`).join('')) +
+        // File-imported playlists (see UI.importFromFile) — persisted client-side
+        // (S.filePlaylists), not real Navidrome playlists, so they're listed
+        // separately here rather than mixed into visiblePlaylists/getPlaylists.
+        ((S.filePlaylists || []).map(pl => rail ? `
+          <div class="plitem ${v.kind === 'spotifyPlaylist' && v.fileImport && v.spid === pl.id ? 'active' : ''}" title="${esc(pl.name)}" style="justify-content:center;padding:6px 0" onclick='UI.openFilePlaylist(${jsArg(pl.id)})'>
+            <span style="width:28px;height:28px;border-radius:50%;background:oklch(30% 0.14 340);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;color:#fff;flex-shrink:0">${esc((pl.name || '?')[0].toUpperCase())}</span>
+          </div>` : `
+          <div class="plitem ${v.kind === 'spotifyPlaylist' && v.fileImport && v.spid === pl.id ? 'active' : ''}" onclick='UI.openFilePlaylist(${jsArg(pl.id)})'>
+            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(pl.name)} <span style="color:oklch(55% 0.02 320);font-weight:400">(import)</span></span>
+            <span style="font-size:11px;color:oklch(55% 0.02 320);flex-shrink:0">${pl.total || (pl.tracks || []).length || 0}</span>
+          </div>`).join(''))) || (rail ? '' : '<div style="padding:4px 20px;font-size:12.5px;color:oklch(50% 0.02 320)">No playlists yet</div>') : ''}
       </div>
 
       <div id="sf-scroll" style="flex:1;display:flex;flex-direction:column;min-width:0;overflow-y:auto;padding-bottom:${playerH + 8}px;padding-right:${sidePanelW}px;transition:padding-right .2s ease">
@@ -390,7 +401,10 @@ function renderView(phone) {
         <div style="width:${coverSize}px;height:${coverSize}px;border-radius:10px;overflow:hidden;background:oklch(14% 0.03 325);box-shadow:0 14px 40px rgba(0,0,0,.55);margin-bottom:16px">
           ${pl.image ? `<img src="${esc(pl.image)}" style="width:100%;height:100%;object-fit:cover" onerror="this.style.display='none'">` : ''}
         </div>
-        <div style="font-size:11.5px;font-weight:700;letter-spacing:1px;color:oklch(70% 0.02 320);text-transform:uppercase">Spotify playlist</div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
+          <div style="font-size:11.5px;font-weight:700;letter-spacing:1px;color:oklch(70% 0.02 320);text-transform:uppercase">${v.fileImport ? 'Imported playlist' : 'Spotify playlist'}</div>
+          ${v.fileImport ? `<span title="Remove this imported playlist" onclick="UI.removeFilePlaylist()" style="display:flex;cursor:pointer;color:oklch(60% 0.02 320)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg></span>` : ''}
+        </div>
         <div style="font-size:26px;font-weight:800;color:#fff;margin:6px 0 14px">${esc(pl.name)}</div>
         ${playlistActionsHtml('spotifyPlaylist', 'sp:' + (pl.id || v.spid))}
         <div style="font-size:12.5px;color:oklch(68% 0.02 320);margin-top:8px">${meta}</div>

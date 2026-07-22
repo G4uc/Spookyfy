@@ -87,6 +87,15 @@ async function loadView() {
     } else if (v.kind === 'playlist') {
       const r = await sub('getPlaylist', { id: v.playlist.id });
       S.items = (r.playlist && r.playlist.entry) || [];
+    } else if (v.kind === 'spotifyPlaylist' && v.fileImport) {
+      // Resolved client-side via Spotify Search, not the blocked Playlist
+      // Details/Items endpoint (see the "Spotify integration gotcha" in
+      // CLAUDE.md) — its tracks live in S.filePlaylists (persisted, see
+      // persistence.js), not re-fetched from Spotify at all. A missing entry
+      // means it was removed (UI.removeFilePlaylist) or the localStorage
+      // entry is gone — same error state as a live fetch failing.
+      S.spotifyPl = S.filePlaylists.find(p => p.id === v.spid) || { error: 0 };
+      if (S.spotifyPl.tracks) S.spotifyPl.tracks.forEach(t => { t.liked = S.likedWeb.some(w => w.link === t.link); });
     } else if (v.kind === 'spotifyPlaylist') {
       S.spotifyPl = null; // show the loading state until the fetch resolves
       try {
