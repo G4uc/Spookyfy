@@ -21,6 +21,22 @@ where this proxy itself runs:
 Args are always passed as a list (never through a shell), so track names
 with quotes/backticks/etc. from the catalog can't inject shell commands.
 
+Completion reporting (GET /reports, POST /report): the webui polls GET
+/reports every few seconds to learn a track actually succeeded or failed,
+instead of guessing via a client-side timeout + re-searching the library.
+Reports show up two ways, and either is enough:
+  - Automatically, from this process's own view of the subprocess's exit
+    code (0 = success, anything else = failed) — needs no changes to the
+    script at all.
+  - Explicitly, if the script itself calls POST /report with a JSON body
+    {"link": "<the exact -dlink value>", "status": "success"|"failed",
+    "error": "<optional short reason>"} once it's actually done. Worth
+    doing if the script's own exit code isn't reliable (many PowerShell
+    scripts exit 0 unless they explicitly `exit 1`) or if it wants to
+    report before the whole process tree has fully wound down. Called
+    directly against this proxy (e.g. http://localhost:8003/report on the
+    same machine the script runs on) — no auth, matching /download.
+
 No third-party dependencies — stdlib only, same style as the other small
 proxy scripts in this repo (spotify-proxy/server.py, lastfm-proxy/server.py).
 """
@@ -30,12 +46,31 @@ import platform
 import queue
 import subprocess
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 SCRIPTED_PATH = os.environ.get("SCRIPTED_PATH", "")
 PORT = int(os.environ.get("PORT", "8003"))
 # Per-track hard cap so one stuck import can't wedge the whole serial queue.
 SCRIPTED_TIMEOUT = int(os.environ.get("SCRIPTED_TIMEOUT", "900"))
+
+# Completion reports the webui polls (GET /reports, which pops and clears
+# this list) so it knows a track actually succeeded or failed instead of
+# guessing via a client-side timeout + re-searching the library. Populated
+# two ways: automatically, from this process's own subprocess exit code
+# below (works with zero changes to the script); and/or explicitly, if the
+# script itself calls POST /report — useful since a script can know things
+# an exit code can't (e.g. many PowerShell scripts exit 0 unless they
+# explicitly `exit 1`, so an explicit report is more reliable than relying
+# on the code alone). Whichever arrives, first or at all, is fine — the
+# webui only acts on it if the track is still something it's tracking.
+_reports_lock = threading.Lock()
+_reports = []
+
+
+def _add_report(link, status, error=None):
+    with _reports_lock:
+        _reports.append({"link": link, "status": status, "error": error, "ts": time.time()})
 
 # Imports run through a single background worker so they execute strictly one
 # at a time, no matter how fast requests arrive. The webui's "Like all" /
@@ -57,9 +92,15 @@ def _import_worker():
                 cmd = ["powershell", "-ExecutionPolicy", "Bypass", "-File", SCRIPTED_PATH, "-dlink", link, "-dname", name]
             else:
                 cmd = [SCRIPTED_PATH, "-dlink", link, "-dname", name]
-            subprocess.run(cmd, cwd=workdir, timeout=SCRIPTED_TIMEOUT)  # wait → next only after this finishes
-        except Exception:
-            pass  # a failed/slow import must not stall the rest of the queue
+            result = subprocess.run(cmd, cwd=workdir, timeout=SCRIPTED_TIMEOUT)  # wait → next only after this finishes
+            if result.returncode == 0:
+                _add_report(link, "success")
+            else:
+                _add_report(link, "failed", f"script exited with code {result.returncode}")
+        except subprocess.TimeoutExpired:
+            _add_report(link, "failed", f"timed out after {SCRIPTED_TIMEOUT}s")
+        except Exception as e:
+            _add_report(link, "failed", str(e))
         finally:
             _import_q.task_done()
 
@@ -88,6 +129,18 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_POST(self):
+        if self.path == "/report":
+            length = int(self.headers.get("Content-Length") or 0)
+            try:
+                body = json.loads(self.rfile.read(length) or b"{}")
+            except Exception:
+                return self._json(400, {"error": "invalid JSON body"})
+            link = (body.get("link") or "").strip()
+            status = body.get("status")
+            if not link or status not in ("success", "failed"):
+                return self._json(400, {"error": "link and status ('success' or 'failed') are required"})
+            _add_report(link, status, body.get("error"))
+            return self._json(202, {"ok": True})
         if self.path != "/download":
             return self._json(404, {"error": "not found"})
         if not SCRIPTED_PATH:
@@ -106,6 +159,14 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             return self._json(500, {"error": "failed to start import"})
         return self._json(202, {"ok": True})
+
+    def do_GET(self):
+        if self.path == "/reports":
+            with _reports_lock:
+                out = _reports[:]
+                _reports.clear()
+            return self._json(200, {"reports": out})
+        return self._json(404, {"error": "not found"})
 
     def log_message(self, *args):
         pass

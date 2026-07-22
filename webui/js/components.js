@@ -182,6 +182,17 @@ function menuHtml() {
     if (s.preview) items += `<div class="ctxrow" onclick="UI.downloadWeb(${m.i})"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-3px;margin-right:9px"><path d="M12 3v12"></path><polyline points="7 11 12 16 17 11"></polyline><line x1="5" y1="20" x2="19" y2="20"></line></svg>Download preview</div>`;
     items += `<div class="ctxrow" onclick='UI.openYouTube(${jsArg(s.artist)}, ${jsArg(s.title)})'>Open on YouTube</div>`;
     items += `<a class="ctxrow" style="display:block;color:inherit;text-decoration:none" href="${esc((s.src === 'Spotify' && s.link) ? s.link : 'https://open.spotify.com/search/' + encodeURIComponent((s.artist || '') + ' ' + s.title))}" target="_blank" rel="noopener" onclick="UI.closeMenu()">Open on Spotify</a>`;
+    // A pending (not-yet-downloaded) row viewed on the playlist it's pending
+    // for can be pulled back out directly — mirrors the real song menu's
+    // "Remove from this playlist" below.
+    if (S.view.kind === 'playlist' && !s.localSong && (S.pendingImports[S.view.playlist.id] || []).some(t => t.link === s.link)) {
+      items += `<div class="ctxrow" style="color:oklch(72% 0.14 20)" onclick="UI.removePendingFromPlaylist(${m.i})">Remove from this playlist</div>`;
+    }
+    if (s.link || s.localSong) {
+      items += `<div style="height:1px;background:oklch(30% 0.04 330);margin:6px 4px"></div>
+        <div style="padding:7px 14px 3px;font-size:11px;font-weight:700;letter-spacing:0.5px;color:oklch(60% 0.02 320);text-transform:uppercase">Add to playlist</div>`;
+      items += S.playlists.length ? S.playlists.map(pl => `<div class="ctxrow" onclick='UI.addWebToPlaylist(${jsArg(pl.id)}, ${m.i})'>${esc(pl.name)}</div>`).join('') : '';
+    }
   } else if (m.kind === 'playlist') {
     const plMeta = S.playlists.find(p => p.id === S.view.playlist.id) || {};
     items += `<div class="ctxrow" onclick="UI.openRenamePlaylist()">Rename</div>`;
@@ -248,25 +259,31 @@ function modalHtml() {
     // In the meantime, the "Import" tab below covers the "Export Metadata +
     // Match to Your Library" workaround: paste/upload a playlist export
     // (Exportify CSV, a JSON track list, or manual "Artist - Title" lines —
-    // see parsePlaylistExport in search.js). Tracks already in the library
-    // (same fuzzy matcher web search uses) get the real "already on your
-    // server" checkmark; everything else is resolved to real Spotify
-    // metadata + a best-effort Deezer preview via findSpotifyTrack/
-    // findDeezerPreview (Search still works, unlike Playlist Details/Items).
-    // This never runs the import script itself — it opens an in-app
-    // "Spotify playlist" view (S.spotifyPl, same rows/Like/Cloud Download
-    // buttons a live-fetched one would have — see importPlaylistFromExport
-    // in ui.js), so the user decides what to actually download and when,
-    // one track (or the whole thing, one at a time) via that page, same as
-    // for a real Spotify playlist.
+    // see parsePlaylistExport in search.js). It creates a real Navidrome
+    // playlist right away (with the same public/private toggle as "New")
+    // from whatever's already matched in the library (same fuzzy matcher web
+    // search uses); everything else is resolved to real Spotify metadata + a
+    // best-effort Deezer preview via findSpotifyTrack/findDeezerPreview
+    // (Search still works, unlike Playlist Details/Items) and tracked in
+    // S.pendingImports, shown as a "Not downloaded yet" section on the new
+    // playlist page — see importPlaylistFromExport in ui.js. Nothing runs
+    // the import script until the user presses Cloud Download (or a row's
+    // own icon) there.
     const fileTabBody = `
       <input id="sf-file-name" placeholder="Playlist name" style="${inputStyle}" />
+      <div style="display:flex;align-items:center;gap:10px;margin:2px 0 12px">
+        <svg id="sf-pub-icon-off" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="${isPublic ? 'oklch(50% 0.02 320)' : '#fff'}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12c1-3 4-5 9-5s8 2 9 5"></path><circle cx="7" cy="14" r="3"></circle><circle cx="17" cy="14" r="3"></circle><line x1="10" y1="14" x2="14" y2="14"></line></svg>
+        <div id="sf-pub-track" onclick="UI.toggleModalPublic()" style="width:42px;height:24px;border-radius:12px;background:${isPublic ? 'oklch(60% 0.2 340)' : 'oklch(30% 0.03 320)'};position:relative;cursor:pointer;transition:background .15s;flex-shrink:0">
+          <div id="sf-pub-thumb" style="width:18px;height:18px;border-radius:50%;background:#fff;position:absolute;top:3px;left:${isPublic ? '21px' : '3px'};transition:left .15s"></div>
+        </div>
+        <svg id="sf-pub-icon-on" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="${isPublic ? '#fff' : 'oklch(50% 0.02 320)'}" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"></circle><line x1="3" y1="12" x2="21" y2="12"></line><path d="M12 3a14 14 0 0 1 0 18a14 14 0 0 1 0-18"></path></svg>
+      </div>
       <label style="display:block;text-align:center;background:transparent;border:1px dashed oklch(40% 0.04 330);color:oklch(75% 0.02 320);padding:9px 0;border-radius:10px;font-size:12.5px;font-weight:600;cursor:pointer;margin-bottom:10px">
         Choose file (.csv / .json / .txt)
         <input type="file" id="sf-file-input" accept=".csv,.json,.txt" style="display:none" onchange="UI.handleImportFile(event)">
       </label>
       <textarea id="sf-file-text" placeholder="...or paste an Exportify CSV, a JSON track list, or one &quot;Artist - Title&quot; per line" style="${inputStyle};height:90px;resize:vertical;font-family:inherit;font-size:12.5px"></textarea>
-      <div style="font-size:11.5px;color:oklch(58% 0.02 320);margin:2px 0 18px;line-height:1.5">Opens as a playlist page showing what's already in your library and what isn't — use the Cloud Download button there to fetch the rest, one at a time. Export from <a href="https://exportify.net" target="_blank" rel="noopener" style="color:oklch(70% 0.15 330)">exportify.net</a> (or paste "Artist - Title" lines) to get a list.</div>
+      <div style="font-size:11.5px;color:oklch(58% 0.02 320);margin:2px 0 18px;line-height:1.5">Creates a real playlist right away from whatever's already in your library — use the Cloud Download button on its page to fetch the rest, one at a time. Export from <a href="https://exportify.net" target="_blank" rel="noopener" style="color:oklch(70% 0.15 330)">exportify.net</a> (or paste "Artist - Title" lines) to get a list.</div>
       <div style="display:flex;justify-content:flex-end;gap:10px">
         <button onclick="UI.closeModal()" style="background:transparent;border:1px solid oklch(35% 0.03 320);color:#fff;padding:9px 18px;border-radius:18px;font-weight:700;font-size:13px;cursor:pointer">Cancel</button>
         <button onclick="UI.importFromFile()" style="background:oklch(60% 0.2 340);border:none;color:#fff;padding:9px 18px;border-radius:18px;font-weight:700;font-size:13px;cursor:pointer">Import</button>
@@ -374,22 +391,25 @@ function heartBtnHtml(filled, onClick, opts) {
 //   Like          — favourites the playlist itself (client-side, no Subsonic
 //                   playlist-star API exists). On a Spotify playlist it ALSO
 //                   kicks off the sequential import of every track.
-//   Cloud Download — runs the import script for every track, one at a time.
-//                   Only meaningful for Spotify playlists (local playlist
-//                   tracks are already in the library), so it's disabled on
-//                   local ones.
+//   Cloud Download — runs the import script for every not-yet-downloaded
+//                   track, one at a time. Enabled on Spotify playlists, and
+//                   on any real playlist that has pending imports
+//                   (S.pendingImports — see importPlaylistFromExport/
+//                   UI.addWebToPlaylist in ui.js); disabled otherwise, since
+//                   there'd be nothing left to fetch.
 //   Download       — export a zip (desktop) / save on-device (future .apk).
 //                   Disabled everywhere for now.
-function playlistActionsHtml(kind, likedKey) {
+function playlistActionsHtml(kind, likedKey, hasPending) {
   const liked = loadLikedPlaylists().has(likedKey);
   const isSpotify = kind === 'spotifyPlaylist';
   const heartIcon = `<svg width="15" height="15" viewBox="0 0 24 24" fill="${liked ? 'oklch(62% 0.2 340)' : 'none'}" stroke="${liked ? 'oklch(62% 0.2 340)' : 'currentColor'}" stroke-width="1.8"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.6l-1-1a5.5 5.5 0 0 0-7.8 7.8l1 1L12 21l7.8-7.6 1-1a5.5 5.5 0 0 0 0-7.8z"></path></svg>`;
   const cloudIcon = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 18a4 4 0 0 1-.5-7.97A5 5 0 0 1 16 9a3.5 3.5 0 0 1 1 6.86"></path><polyline points="9 14 12 17 15 14"></polyline><line x1="12" y1="10.5" x2="12" y2="17"></line></svg>`;
   const dlIcon = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>`;
   const btn = (label, icon, onClick, enabled, title) => `<button title="${esc(title || label)}"${enabled ? '' : ' disabled'} ${enabled ? `onclick='${onClick}'` : ''} style="display:flex;align-items:center;gap:7px;background:transparent;border:1px solid oklch(35% 0.03 320 / ${enabled ? '1' : '0.5'});color:${enabled ? 'oklch(88% 0.02 320)' : 'oklch(48% 0.02 320)'};padding:8px 15px;border-radius:18px;font-weight:700;font-size:12.5px;${enabled ? 'cursor:pointer' : 'cursor:default;opacity:.55;pointer-events:none'}">${icon}${label}</button>`;
+  const cloudEnabled = isSpotify || !!hasPending;
   return `<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:2px 0 4px">
       ${btn(liked ? 'Liked' : 'Like', heartIcon, 'UI.likePlaylist()', true, liked ? 'Unlike this playlist' : (isSpotify ? 'Like + import every track' : 'Like this playlist'))}
-      ${btn('Cloud Download', cloudIcon, 'UI.cloudDownloadPlaylist()', isSpotify, isSpotify ? 'Import every track into your library, one at a time' : 'These tracks are already in your library')}
+      ${btn('Cloud Download', cloudIcon, 'UI.cloudDownloadPlaylist()', cloudEnabled, cloudEnabled ? 'Import every track into your library, one at a time' : 'These tracks are already in your library')}
       ${btn('Download', dlIcon, '', false, 'Coming soon — export a zip / save on-device')}
     </div>`;
 }
@@ -407,17 +427,19 @@ function webArtistBitHtml(s) {
 }
 
 // Three states for a Spotify-sourced row that isn't in the library yet:
-// a "+" to kick off the .scripted import, a spinner while it's running
-// (S.importing, persisted so it survives a refresh), then it just quietly
-// becomes the "already on your server" checkmark once webSearch()'s next
-// pass finds the resulting file. Non-Spotify rows (no link to import from)
-// and already-local rows get no button / the plain checkmark respectively.
+// a cloud-download icon to kick off the .scripted import, a spinner while
+// it's running (S.importing, persisted so it survives a refresh), then it
+// becomes a solid green cloud once webSearch()'s next pass finds the
+// resulting file — same cloud silhouette as the not-downloaded icon, filled
+// instead of outlined, so "done" reads as a natural progression of "pending"
+// rather than an unrelated icon. Non-Spotify rows (no link to import from)
+// and already-local rows get no button / the plain cloud respectively.
 // onPlayLocal/onImportClick are passed in (rather than built from an index)
 // since callers index into different arrays (S.webRes vs S.likedWeb).
 function webImportIconHtml(s, onPlayLocal, onImportClick) {
   if (s.localSong) {
     return `<span title="Already on your server — play the full track" onclick='event.stopPropagation();${onPlayLocal}' style="display:flex;flex-shrink:0;padding:4px;cursor:pointer;color:oklch(72% 0.17 160)">
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="9"></circle><polyline points="8 12 11 15 16 9"></polyline></svg>
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 0 0 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96z"></path></svg>
           </span>`;
   }
   if (s.src !== 'Spotify' || !s.link) return '';

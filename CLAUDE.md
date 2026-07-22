@@ -70,6 +70,18 @@ custom purple web frontend, fronted by nginx, exposed via Tailscale Funnel.
   container (script must be `chmod +x` with a valid shebang). In
   `docker-compose.yml`, the container mounts whatever `${SCRIPTED_PATH}`
   points to on the host to a fixed internal path — see "Pi setup" below.
+  **Completion reporting**: the webui polls `GET /reports` every 5s
+  (`processScriptedReports` in `webui/js/search.js`) instead of only
+  guessing completion via a client-side timeout + re-searching the
+  library. Reports show up automatically from this proxy's own read of the
+  subprocess's exit code (0 = success, else failed) — no script changes
+  needed — and/or explicitly if the script itself calls `POST /report`
+  with `{"link", "status": "success"|"failed", "error"}` once it's
+  actually done (worth doing since many scripts, e.g. PowerShell ones,
+  exit 0 unless they explicitly `exit 1`, so the exit code alone isn't
+  always reliable). The script calls this directly against the proxy
+  (`http://localhost:8003/report` on whichever machine it runs on), not
+  through nginx/the browser.
 - `navidrome/data/` — runtime DB/cache, git-ignored
 - `.env` — git-ignored, holds `LASTFM_APIKEY`/`LASTFM_SECRET` and
   `SPOTIFY_CLIENT_ID`/`SPOTIFY_CLIENT_SECRET` (see below). Never commit this

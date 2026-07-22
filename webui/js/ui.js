@@ -6,13 +6,15 @@
 // itself can only run one song at a time). With {like:true} each track is
 // also added to the client-side Liked Songs list — this is what the playlist
 // "Like" and "Cloud Download" buttons call. Skips (rather than re-firing)
-// any track already mid-import elsewhere (S.importing, keyed by link) so the
-// same track never gets downloaded twice from two different entry points.
+// any track already mid-import elsewhere (S.importing, keyed by link), and
+// re-checks the library fresh right before firing each one (findAlreadyLocal
+// in search.js) in case it landed since this list was last rendered — either
+// way, the same track never gets downloaded twice.
 async function importPlaylistTracks(tracks, opts) {
   opts = opts || {};
   const list = (tracks || []).filter(t => t && t.link && t.src === 'Spotify' && !t.localSong);
   if (!list.length) { toast('No importable Spotify tracks here'); return; }
-  let started = 0, skipped = 0, failed = 0;
+  let started = 0, skipped = 0, failed = 0, alreadyLocal = 0;
   for (const t of list) {
     const name = (t.artist ? t.artist + ' - ' : '') + (t.title || 'track');
     if (opts.like && !S.likedWeb.some(w => w.link === t.link)) {
@@ -20,40 +22,50 @@ async function importPlaylistTracks(tracks, opts) {
       t.liked = true;
     }
     if (S.importing.has(t.link)) { skipped++; continue; }
+    const already = await findAlreadyLocal(t.title, t.artist);
+    if (already) {
+      t.localSong = already;
+      await graduatePendingLink(t.link, already);
+      alreadyLocal++;
+      render(); // row flips to the checkmark/cloud right away, not just at the end
+      continue;
+    }
     S.importing.set(t.link, Date.now() + importTimeoutMs(t.dur));
+    render(); // row flips to the spinner right away, before waiting on the POST below
     try {
       const r = await importTrack(t.link, name);
-      if (!r.ok) { S.importing.delete(t.link); failed++; continue; }
-    } catch (e) { S.importing.delete(t.link); failed++; continue; }
+      if (!r.ok) { S.importing.delete(t.link); failed++; render(); continue; }
+    } catch (e) { S.importing.delete(t.link); failed++; render(); continue; }
     started++;
     saveImporting();
-    toast(`Importing ${started}/${list.length - skipped}…`);
+    toast(`Importing ${started}/${list.length - skipped - alreadyLocal}…`);
   }
   ensureImportPoll();
-  if (opts.like) { saveLikedWeb(); render(); }
+  if (opts.like) saveLikedWeb();
+  render();
   const parts = [];
   if (started) parts.push(`${started} queued`);
+  if (alreadyLocal) parts.push(`${alreadyLocal} already downloaded`);
   if (skipped) parts.push(`${skipped} already in progress`);
   if (failed) parts.push(`${failed} failed`);
   toast(parts.length ? parts.join(', ') : 'Nothing to import');
 }
 // Matches a parsed export list (parsePlaylistExport in search.js) against the
 // real library with the same fuzzy title/artist matcher web search uses to
-// flag "already in your library" — matched rows get the "already on your
-// server" checkmark and play the real file. Everything else is resolved to
-// real Spotify metadata (+ a best-effort Deezer preview, same as web search)
-// via findSpotifyTrack/findDeezerPreview — the Search endpoint, unlike
-// Playlist Details/Items, still works (see the "Spotify integration gotcha"
-// in CLAUDE.md). This never runs the import script itself: it builds an
-// in-app "Spotify playlist" view (S.spotifyPl, same webListHtml rows +
-// Like/Cloud Download header buttons as a live-fetched one), persisted in
-// S.filePlaylists so it survives a refresh and shows up in the sidebar (see
-// UI.openFilePlaylist below) — the user decides what to actually download,
-// one track (or the whole thing) at a time, exactly like they would for a
-// real Spotify playlist.
-async function importPlaylistFromExport(name, rows) {
+// flag "already in your library". Creates a real Navidrome playlist
+// immediately with whatever matched (so it plays, looks, and behaves exactly
+// like any other playlist right away — rename/public-private/delete all just
+// work via the existing playlist menu); everything else is resolved to real
+// Spotify metadata (+ a best-effort Deezer preview) via findSpotifyTrack/
+// findDeezerPreview — the Search endpoint, unlike Playlist Details/Items,
+// still works (see the "Spotify integration gotcha" in CLAUDE.md) — and
+// tracked in S.pendingImports[playlistId] rather than downloaded right away.
+// Nothing runs the import script until the user presses Cloud Download (or a
+// row's own icon) on the resulting playlist page.
+async function importPlaylistFromExport(name, rows, isPublic) {
   toast(`Matching ${rows.length} track${rows.length === 1 ? '' : 's'} against your library…`);
-  const tracks = [];
+  const matchedIds = [];
+  const pending = [];
   for (const row of rows) {
     let songs = [];
     try {
@@ -61,31 +73,33 @@ async function importPlaylistFromExport(name, rows) {
       songs = (r.searchResult3 && r.searchResult3.song) || [];
     } catch (e) {}
     const local = findLocalMatch(songs, row.title, row.artist);
-    if (local) {
-      tracks.push({
-        src: 'Library', title: local.title, artist: local.artist, album: local.album,
-        art: local.coverArt ? coverUrl(local.coverArt, 300) : null, dur: local.duration,
-        link: null, preview: null, localSong: local, liked: false,
-      });
-      continue;
-    }
+    if (local) { matchedIds.push(local.id); continue; }
     const sp = await findSpotifyTrack(row.title, row.artist);
     if (!sp || !sp.link) continue; // not in the library and not on Spotify either — nothing to show
-    tracks.push({
-      src: 'Spotify', title: sp.title, artist: sp.artist, album: sp.album, art: sp.art,
-      link: sp.link, artistLink: sp.artistLink, dur: sp.dur,
-      preview: await findDeezerPreview(sp.title, sp.artist),
-      localSong: null, liked: S.likedWeb.some(w => w.link === sp.link),
+    pending.push({
+      src: 'Spotify', title: sp.title, artist: sp.artist, album: sp.album, art: sp.art, artistLink: sp.artistLink,
+      link: sp.link, dur: sp.dur, preview: await findDeezerPreview(sp.title, sp.artist),
     });
   }
-  if (!tracks.length) { toast(`None of ${rows.length} tracks were found in your library or on Spotify`); return; }
-  const inLibrary = tracks.filter(t => t.localSong).length;
-  const pl = { id: 'file:' + Date.now(), name, owner: S.auth.u, image: (tracks.find(t => t.art) || {}).art || null, total: tracks.length, tracks, createdAt: Date.now() };
-  S.filePlaylists.push(pl);
-  saveFilePlaylists();
-  S.spotifyPl = pl;
-  toast(`"${name}" — ${tracks.length}/${rows.length} found${inLibrary ? ` (${inLibrary} already in your library)` : ''}`);
-  go({ kind: 'spotifyPlaylist', nav: null, spid: pl.id, fileImport: true });
+  if (!matchedIds.length && !pending.length) { toast(`None of ${rows.length} tracks were found in your library or on Spotify`); return; }
+  let created;
+  try {
+    await sub('createPlaylist', { name });
+    await loadSidebar();
+    created = S.playlists.find(p => p.name === name);
+    if (created) await sub('updatePlaylist', { playlistId: created.id, public: !!isPublic }).catch(() => {});
+  } catch (e) { toast('Could not create playlist'); return; }
+  if (!created) { toast('Playlist created, but could not add tracks'); return; }
+  for (const id of matchedIds) {
+    await sub('updatePlaylist', { playlistId: created.id, songIdToAdd: id }).catch(() => {});
+  }
+  await loadSidebar();
+  if (pending.length) {
+    S.pendingImports[created.id] = pending;
+    savePendingImports();
+  }
+  toast(`Created "${name}" — ${matchedIds.length}/${rows.length} already in your library${pending.length ? `, ${pending.length} not downloaded yet` : ''}`);
+  UI.openPlaylist(created);
 }
 const UI = {
   toggleSidebar: () => {
@@ -288,6 +302,37 @@ const UI = {
     try { await sub('updatePlaylist', { playlistId: S.view.playlist.id, songIndexToRemove: i }); await loadSidebar(); } catch (e) { console.warn(e); }
     loadView();
   },
+  // Adds any web/search-result row to any playlist, downloaded or not — a
+  // real song goes in immediately like any other library track; one that
+  // isn't downloaded yet is tracked in S.pendingImports instead (shown as
+  // that playlist's "Not downloaded yet" section) and graduates in on its
+  // own once it's actually found (checkImportsAgainstLibrary in search.js).
+  addWebToPlaylist: async (plId, i) => {
+    S.menu = null;
+    const s = (S.webRes || [])[i];
+    if (!s) return;
+    if (s.localSong) {
+      try { await sub('updatePlaylist', { playlistId: plId, songIdToAdd: s.localSong.id }); await loadSidebar(); } catch (e) { console.warn(e); }
+      render();
+      return;
+    }
+    if (!s.link) { toast('Nothing to add'); return; }
+    const list = S.pendingImports[plId] = S.pendingImports[plId] || [];
+    if (list.some(t => t.link === s.link)) { toast('Already pending in that playlist'); return; }
+    list.push({ src: 'Spotify', title: s.title, artist: s.artist, album: s.album, art: s.art, artistLink: s.artistLink, link: s.link, dur: s.dur, preview: s.preview });
+    savePendingImports();
+    toast('Added — will download when you use Cloud Download');
+    render();
+  },
+  removePendingFromPlaylist: (i) => {
+    S.menu = null;
+    const s = (S.webRes || [])[i];
+    const pl = S.view.kind === 'playlist' && S.view.playlist;
+    if (!s || !pl) return;
+    S.pendingImports[pl.id] = (S.pendingImports[pl.id] || []).filter(t => t.link !== s.link);
+    savePendingImports();
+    render();
+  },
   openNewPlaylist: (addIdx) => { S.menu = null; S.modal = { type: 'create', addIdx, public: false, tab: 'new' }; render(); const el = document.getElementById('sf-modal-input'); if (el) el.focus(); },
   // Reads a chosen .csv/.json/.txt export file into the paste textarea (same
   // box you could've typed/pasted into directly) and pre-fills the playlist
@@ -311,9 +356,10 @@ const UI = {
     if (!text) { toast('Paste or choose a file first'); return; }
     const rows = parsePlaylistExport(text);
     if (!rows.length) { toast('Could not find any tracks in that file'); return; }
+    const isPublic = !!(S.modal && S.modal.public);
     S.modal = null;
     render();
-    importPlaylistFromExport(name, rows);
+    importPlaylistFromExport(name, rows, isPublic);
   },
   openRenamePlaylist: () => { S.menu = null; S.modal = { type: 'rename' }; render(); const el = document.getElementById('sf-modal-input'); if (el) el.focus(); },
   openDeletePlaylist: () => { S.menu = null; S.modal = { type: 'deletePl' }; render(); },
@@ -359,6 +405,8 @@ const UI = {
         await loadSidebar();
       } else if (m.type === 'deletePl') {
         await sub('deletePlaylist', { id: S.view.playlist.id });
+        delete S.pendingImports[S.view.playlist.id];
+        savePendingImports();
         await loadSidebar();
         S.modal = null;
         go({ kind: 'home', nav: 'home' });
@@ -485,8 +533,16 @@ const UI = {
     if (isSpotify && nowLiked && S.spotifyPl) await importPlaylistTracks(S.spotifyPl.tracks, { like: true });
   },
   cloudDownloadPlaylist: async () => {
-    if (S.view.kind !== 'spotifyPlaylist' || !S.spotifyPl) return;
-    await importPlaylistTracks(S.spotifyPl.tracks, { like: false });
+    const v = S.view;
+    if (v.kind === 'spotifyPlaylist' && S.spotifyPl) {
+      await importPlaylistTracks(S.spotifyPl.tracks, { like: false });
+      return;
+    }
+    if (v.kind === 'playlist') {
+      const pending = S.pendingImports[v.playlist.id] || [];
+      if (!pending.length) { toast('Nothing pending for this playlist'); return; }
+      await importPlaylistTracks(pending, { like: false });
+    }
   },
   unlikeWebAt: (i) => {
     const w = (S.likedWeb || [])[i];
@@ -517,14 +573,6 @@ const UI = {
     else go({ kind: 'albums', nav: id });
   },
   openPlaylist: (pl) => go({ kind: 'playlist', nav: null, playlist: pl }),
-  openFilePlaylist: (id) => go({ kind: 'spotifyPlaylist', nav: null, spid: id, fileImport: true }),
-  removeFilePlaylist: () => {
-    const id = S.spotifyPl && S.spotifyPl.id;
-    if (!id) return;
-    S.filePlaylists = S.filePlaylists.filter(p => p.id !== id);
-    saveFilePlaylists();
-    go({ kind: 'home', nav: 'home' });
-  },
   openArtist: (ar) => { if (ar && ar.id) go({ kind: 'artist', nav: 'artists', artist: ar }); },
   openWebArtist: async (name, spotifyLink) => {
     if (!name) return;
@@ -550,24 +598,6 @@ const UI = {
     if (!S.ctx || !S.ctx.length) return;
     S.shuffleOn = true;
     playQueue(S.ctx, Math.floor(Math.random() * S.ctx.length));
-  },
-  // Plays every already-downloaded track in a Spotify/file-imported playlist
-  // as one continuous queue, in order — skipping whatever's still cloud-only
-  // rather than stopping there. Individual rows can only play one track at a
-  // time (a checkmark row's real file, or a cloud row's 30s preview), so this
-  // is the only way to listen through an imported playlist like a real one.
-  playImportedPlaylist: () => {
-    const pl = S.spotifyPl;
-    const songs = pl && (pl.tracks || []).filter(t => t.localSong).map(t => t.localSong);
-    if (!songs || !songs.length) return;
-    playQueue(songs, 0);
-  },
-  playImportedPlaylistShuffled: () => {
-    const pl = S.spotifyPl;
-    const songs = pl && (pl.tracks || []).filter(t => t.localSong).map(t => t.localSong);
-    if (!songs || !songs.length) return;
-    S.shuffleOn = true;
-    playQueue(songs, Math.floor(Math.random() * songs.length));
   },
   playRadioAt: (i) => {
     const r = S.items[i];

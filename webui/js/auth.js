@@ -13,7 +13,7 @@ async function login(user, pass) {
   loadCovers();
   loadLikedWeb();
   loadImporting();
-  loadFilePlaylists();
+  loadPendingImports();
   ensureImportPoll();
 }
 function logout() { localStorage.removeItem('sf-auth'); S.auth = null; render(); }

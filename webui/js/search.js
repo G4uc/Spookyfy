@@ -227,17 +227,53 @@ async function webSearch() {
 }
 
 /* ================= .scripted import (link + name -> local file) ================= */
-// Longer tracks reasonably take longer to fetch/convert, so the timeout
-// scales with the song's own length instead of one fixed number for
-// everything: 30s base (covers a ~3min song), +10s for every 2 minutes
-// beyond that — a 3min song times out at 30s, a 5min one at 40s, etc.
+// This is purely a fallback safety net now that scripted-proxy reports real
+// completion (see processScriptedReports below) — it only controls how long
+// a track spins before the UI gives up and offers a retry for a script that
+// never reports anything at all (crashed silently, older non-reporting
+// version, etc). 60s base regardless of the song's own length (even a
+// 1-minute track gets the full 60s — short songs aren't necessarily faster
+// to fetch/convert), +30s for every 2 minutes beyond a 3-minute song.
 function importTimeoutMs(durationSec) {
   const minutes = (durationSec || 180) / 60;
   const extra = Math.max(0, minutes - 3);
-  return 30000 + 10000 * Math.ceil(extra / 2);
+  return 60000 + 30000 * Math.ceil(extra / 2);
 }
-function startImport(s) {
+// One-off freshness check — used right before firing a new download (the 5s
+// poll below might not have caught up yet if the file landed moments ago)
+// so a track already in the library never gets queued a second time.
+async function findAlreadyLocal(title, artist) {
+  try {
+    const r = await sub('search3', { query: title, artistCount: 0, albumCount: 0, songCount: 10 });
+    return findLocalMatch((r.searchResult3 && r.searchResult3.song) || [], title, artist);
+  } catch (e) { return null; }
+}
+// If `link` is tracked as a not-yet-downloaded track in any playlist's
+// S.pendingImports list (see importPlaylistFromExport/UI.addWebToPlaylist in
+// ui.js), adds `match` (the now-confirmed local song) to that real playlist
+// and removes the pending entry. Shared by the poll below and by the
+// pre-flight recheck in startImport/importPlaylistTracks.
+async function graduatePendingLink(link, match) {
+  for (const pid of Object.keys(S.pendingImports)) {
+    const list = S.pendingImports[pid] || [];
+    if (!list.some(t => t.link === link)) continue;
+    try { await sub('updatePlaylist', { playlistId: pid, songIdToAdd: match.id }); } catch (e) {}
+    S.pendingImports[pid] = list.filter(t => t.link !== link);
+    savePendingImports();
+    await loadSidebar();
+    if (S.view.kind === 'playlist' && S.view.playlist.id === pid) loadView();
+    return;
+  }
+}
+async function startImport(s) {
   if (!s.link || s.localSong || S.importing.has(s.link)) return;
+  const already = await findAlreadyLocal(s.title, s.artist);
+  if (already) {
+    s.localSong = already;
+    await graduatePendingLink(s.link, already);
+    render();
+    return;
+  }
   S.importing.set(s.link, Date.now() + importTimeoutMs(s.dur));
   saveImporting();
   ensureImportPoll();
@@ -245,6 +281,44 @@ function startImport(s) {
   importTrack(s.link, name).then((r) => {
     if (!r.ok) { S.importing.delete(s.link); saveImporting(); toast('Import failed to start'); render(); }
   }).catch(() => { S.importing.delete(s.link); saveImporting(); toast('Import failed to start'); render(); });
+}
+// Finds every place a link might carry its own title/artist metadata — a
+// liked-web record, a currently-rendered web row, or a playlist's pending
+// import — independent of whether it's still tracked in S.importing (a link
+// keeps these references even after its own timeout has already given up).
+function findTrackRefsByLink(link) {
+  const likedRec = (S.likedWeb || []).find(w => w.link === link);
+  const webItem = (S.webRes || []).find(r => r.link === link);
+  let pendingTrack = null;
+  for (const pid of Object.keys(S.pendingImports)) {
+    const hit = (S.pendingImports[pid] || []).find(t => t.link === link);
+    if (hit) { pendingTrack = hit; break; }
+  }
+  return { likedRec, webItem, pendingTrack };
+}
+// Looks a link up against the library right now and, if found, applies the
+// match everywhere it's referenced and graduates any pending playlist entry.
+// Shared by the periodic poll (checkImportsAgainstLibrary) and by an
+// immediate recheck the moment the script reports success
+// (processScriptedReports) — the latter doesn't require the link to still
+// be in S.importing, since the metadata it needs lives independently in
+// S.webRes/S.likedWeb/S.pendingImports. Returns the matched song, or null.
+async function resolveLinkAgainstLibrary(link) {
+  const { likedRec, webItem, pendingTrack } = findTrackRefsByLink(link);
+  const title = (likedRec && likedRec.title) || (webItem && webItem.title) || (pendingTrack && pendingTrack.title);
+  const artist = (likedRec && likedRec.artist) || (webItem && webItem.artist) || (pendingTrack && pendingTrack.artist);
+  if (!title) return null;
+  const match = await findAlreadyLocal(title, artist);
+  if (!match) return null;
+  S.importing.delete(link);
+  saveImporting();
+  if (webItem) webItem.localSong = match;
+  if (likedRec) {
+    syncLocalFav(match, true);
+    if (!likedRec.localSong) { likedRec.localSong = match; saveLikedWeb(); }
+  }
+  await graduatePendingLink(link, match);
+  return match;
 }
 // Looks each pending import up by its own title/artist directly — unlike
 // webSearch()'s matching (a side effect of whatever's currently typed in
@@ -257,34 +331,46 @@ function startImport(s) {
 async function checkImportsAgainstLibrary() {
   if (!S.importing.size) return;
   for (const link of [...S.importing.keys()]) {
-    const likedRec = (S.likedWeb || []).find(w => w.link === link);
-    const webItem = (S.webRes || []).find(r => r.link === link);
-    const title = (likedRec && likedRec.title) || (webItem && webItem.title);
-    const artist = (likedRec && likedRec.artist) || (webItem && webItem.artist);
-    if (!title) continue;
-    let libSongs;
-    try {
-      const r = await sub('search3', { query: title, artistCount: 0, albumCount: 0, songCount: 25 });
-      libSongs = (r.searchResult3 && r.searchResult3.song) || [];
-    } catch (e) { continue; }
-    const match = findLocalMatch(libSongs, title, artist);
-    if (!match) continue;
-    S.importing.delete(link);
-    saveImporting();
-    if (webItem) {
-      webItem.localSong = match;
-      // webItem may be a track inside a persisted file-imported playlist
-      // (S.webRes is reassigned to S.spotifyPl.tracks while that view is
-      // open — see renderView's spotifyPlaylist branch) — same object
-      // reference, so the mutation above already applies; this just makes
-      // sure the checkmark survives a refresh instead of only living in memory.
-      if (S.filePlaylists.some(p => p.tracks && p.tracks.includes(webItem))) saveFilePlaylists();
+    await resolveLinkAgainstLibrary(link);
+  }
+}
+// Fetches and clears whatever completion reports scripted-proxy has queued
+// (see /reports in scripted-proxy/server.py) — either its own read of the
+// script's subprocess exit code, or an explicit POST /report from a custom
+// script. A "failed" report ends the guessing immediately (no need to wait
+// out the full timeout for something already known to be dead). A "success"
+// report triggers an *immediate* library recheck (resolveLinkAgainstLibrary)
+// rather than waiting for the next scheduled tick — and does this even if
+// this link's own timeout already expired and gave up tracking it (the
+// title/artist it needs live independently in S.webRes/S.likedWeb/
+// S.pendingImports, not in S.importing). If Navidrome hasn't scanned the
+// file in yet, it re-arms a short extra window so the next couple of ticks
+// keep trying instead of silently going back to "not downloaded" until
+// something is clicked again.
+async function processScriptedReports() {
+  let reports;
+  try {
+    const r = await fetch('/ext/scripted/reports').then(x => x.json());
+    reports = (r && r.reports) || [];
+  } catch (e) { return; }
+  if (!reports.length) return;
+  for (const rep of reports) {
+    if (rep.status === 'failed') {
+      const wasTracked = S.importing.delete(rep.link);
+      if (wasTracked) saveImporting();
+      const { likedRec, webItem, pendingTrack } = findTrackRefsByLink(rep.link);
+      const name = (webItem && webItem.title) || (likedRec && likedRec.title) || (pendingTrack && pendingTrack.title) || 'Track';
+      toast(`"${name}" import failed${rep.error ? ' — ' + rep.error : ''}`);
+      continue;
     }
-    if (likedRec) {
-      syncLocalFav(match, true);
-      if (!likedRec.localSong) { likedRec.localSong = match; saveLikedWeb(); }
+    const match = await resolveLinkAgainstLibrary(rep.link);
+    if (!match) {
+      S.importing.set(rep.link, Date.now() + 20000); // not scanned in yet — keep trying a bit longer
+      saveImporting();
+      ensureImportPoll();
     }
   }
+  render();
 }
 // Runs every few seconds while something is importing, so a row flips from
 // loading to "already on your server" on its own once Navidrome's file
@@ -296,8 +382,9 @@ async function checkImportsAgainstLibrary() {
 let importPollTimer = null;
 function ensureImportPoll() {
   if (importPollTimer || !S.importing.size) return;
-  importPollTimer = setInterval(() => {
+  importPollTimer = setInterval(async () => {
     if (!S.importing.size) { clearInterval(importPollTimer); importPollTimer = null; return; }
+    await processScriptedReports();
     const now = Date.now();
     let timedOut = false;
     S.importing.forEach((deadline, link) => {

@@ -18,7 +18,7 @@ loadQueueState();
 loadCovers();
 loadLikedWeb();
 loadImporting();
-loadFilePlaylists();
+loadPendingImports();
 if (S.auth) {
   render();
   sub('ping').then(() => loadSidebar().then(loadView)).catch(() => { logout(); });
