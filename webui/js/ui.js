@@ -551,6 +551,24 @@ const UI = {
     S.shuffleOn = true;
     playQueue(S.ctx, Math.floor(Math.random() * S.ctx.length));
   },
+  // Plays every already-downloaded track in a Spotify/file-imported playlist
+  // as one continuous queue, in order — skipping whatever's still cloud-only
+  // rather than stopping there. Individual rows can only play one track at a
+  // time (a checkmark row's real file, or a cloud row's 30s preview), so this
+  // is the only way to listen through an imported playlist like a real one.
+  playImportedPlaylist: () => {
+    const pl = S.spotifyPl;
+    const songs = pl && (pl.tracks || []).filter(t => t.localSong).map(t => t.localSong);
+    if (!songs || !songs.length) return;
+    playQueue(songs, 0);
+  },
+  playImportedPlaylistShuffled: () => {
+    const pl = S.spotifyPl;
+    const songs = pl && (pl.tracks || []).filter(t => t.localSong).map(t => t.localSong);
+    if (!songs || !songs.length) return;
+    S.shuffleOn = true;
+    playQueue(songs, Math.floor(Math.random() * songs.length));
+  },
   playRadioAt: (i) => {
     const r = S.items[i];
     if (r) playQueue([{ id: null, title: r.name, artist: 'Internet radio', streamOverride: r.streamUrl }], 0);

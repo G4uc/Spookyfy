@@ -394,6 +394,7 @@ function renderView(phone) {
     const tracks = pl.tracks || [];
     S.webRes = tracks; // reuse the web-row handlers (likeWebSong/webMenu/playWebAt index into S.webRes)
     const total = tracks.reduce((t, s) => t + (s.dur || 0), 0);
+    const downloadedCount = tracks.filter(t => t.localSong).length;
     const coverSize = phone ? 150 : 200;
     const meta = [pl.owner ? esc(pl.owner) : '', `${tracks.length} song${tracks.length === 1 ? '' : 's'}`, `${Math.round(total / 60)} min`].filter(Boolean).join(' · ');
     const hero = `
@@ -406,8 +407,12 @@ function renderView(phone) {
           ${v.fileImport ? `<span title="Remove this imported playlist" onclick="UI.removeFilePlaylist()" style="display:flex;cursor:pointer;color:oklch(60% 0.02 320)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg></span>` : ''}
         </div>
         <div style="font-size:26px;font-weight:800;color:#fff;margin:6px 0 14px">${esc(pl.name)}</div>
+        <div style="display:flex;align-items:center;gap:18px;margin-bottom:12px">
+          <button class="bigplay" title="Play the ${downloadedCount} downloaded track${downloadedCount === 1 ? '' : 's'}" onclick="UI.playImportedPlaylist()" style="${downloadedCount ? '' : 'opacity:.35;pointer-events:none'}"><svg width="20" height="20" viewBox="0 0 24 24" fill="#fff" style="margin-left:2px"><polygon points="5 3 21 12 5 21 5 3"></polygon></svg></button>
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="oklch(75% 0.02 320)" stroke-width="2" stroke-linecap="round" style="cursor:pointer;${downloadedCount > 1 ? '' : 'opacity:.35;pointer-events:none'}" onclick="UI.playImportedPlaylistShuffled()">${ICONS.shuffle.replace(/<svg[^>]*>|<\/svg>/g, '')}</svg>
+        </div>
         ${playlistActionsHtml('spotifyPlaylist', 'sp:' + (pl.id || v.spid))}
-        <div style="font-size:12.5px;color:oklch(68% 0.02 320);margin-top:8px">${meta}</div>
+        <div style="font-size:12.5px;color:oklch(68% 0.02 320);margin-top:8px">${meta}${downloadedCount < tracks.length ? ` · ${downloadedCount}/${tracks.length} downloaded` : ''}</div>
       </div>`;
     if (!tracks.length) return hero + `<div style="color:oklch(60% 0.02 320);font-size:14px;padding:8px 4px">No importable tracks in this playlist.</div>`;
     return hero + webListHtml(tracks.map((s, i) => ({ s, i })));
