@@ -12,6 +12,7 @@ const S = {
   spotifyPl: null,     // imported Spotify playlist view: {id, name, owner, image, total, tracks[]} or {error}
   searchRes: null, searchReturn: null, webRes: null, webLoading: false, dzExtra: [], dzShown: false, spotifyStatus: 'ok',
   likedWeb: [], justLikedWeb: null, // web-search "Liked Songs" (persisted client-side, not real library songs)
+  importing: new Map(), // link -> timeout deadline ms, running through .scripted awaiting a local match
   q: '', activeGenres: [],
   accountOpen: false, albumsExpanded: true, playlistsExpanded: true,
   sidebarOpen: false, sidebarCollapsed: false, queueOpen: false, nowPlayingOpen: false,

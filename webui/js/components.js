@@ -13,7 +13,7 @@ function cardHtml(a, w) {
       </div>
       <div style="padding:12px 14px 14px">
         <div style="font-weight:700;font-size:14px;color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(a.name)}</div>
-        <div style="font-size:13px;color:oklch(68% 0.02 320);margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(a.artist)}</div>
+        <div style="font-size:13px;color:oklch(68% 0.02 320);margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(fmtArtist(a.artist))}</div>
       </div>
     </div>`;
 }
@@ -58,13 +58,19 @@ function songRowHtml(s, i, opts) {
       ${opts.numbered
         ? `<span style="width:22px;text-align:right;font-size:13px;color:${isCur ? 'oklch(75% 0.18 340)' : 'oklch(60% 0.02 320)'};flex-shrink:0">${i + 1}</span>`
         : `<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" style="color:oklch(70% 0.02 320);flex-shrink:0"><polygon points="5 3 21 12 5 21 5 3"></polygon></svg>`}
+      <div style="width:40px;height:40px;border-radius:6px;background:oklch(20% 0.05 330);flex-shrink:0;overflow:hidden">
+        ${s.coverArt || s.albumId ? `<img src="${coverUrl(s.coverArt || s.albumId, 80)}" loading="lazy" style="width:100%;height:100%;object-fit:cover" onerror="this.remove()">` : ''}
+      </div>
       <div style="flex:1;min-width:0">
         <div style="font-size:14px;font-weight:600;color:${isCur ? 'oklch(75% 0.18 340)' : '#fff'};overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(s.title)}</div>
-        <div style="font-size:12.5px;color:oklch(65% 0.02 320);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(s.artist)}${opts.showAlbum && s.album ? ' · ' + esc(s.album) : ''}</div>
+        <div style="font-size:12.5px;color:oklch(65% 0.02 320);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${s.artistId ? `<span style="cursor:pointer" onclick='event.stopPropagation();UI.menuGoArtist(${jsArg({ id: s.artistId, name: s.artist })})'>${esc(fmtArtist(s.artist))}</span>` : esc(fmtArtist(s.artist))}${opts.showAlbum && s.album ? ' · ' + esc(s.album) : ''}</div>
       </div>
-      ${heartBtnHtml(fav, `UI.favSong(${jsArg(s.id)})`, { size: 16, rowHover: true })}
       <div style="font-size:12.5px;color:oklch(60% 0.02 320);flex-shrink:0;width:38px;text-align:right">${fmt(s.duration)}</div>
-      <button class="iconbtn rowmenu" style="padding:4px;flex-shrink:0" aria-label="More" onclick="UI.songMenu(${i}, event)">
+      ${heartBtnHtml(fav, `UI.favSong(${jsArg(s.id)})`, { size: 16 })}
+      ${opts.showServerBadge ? `<span title="Already on your server" style="display:flex;flex-shrink:0;padding:4px;color:oklch(72% 0.17 160)">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="9"></circle><polyline points="8 12 11 15 16 9"></polyline></svg>
+      </span>` : ''}
+      <button class="iconbtn" style="padding:4px;flex-shrink:0" aria-label="More" onclick="UI.songMenu(${i}, event)">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.7"></circle><circle cx="12" cy="12" r="1.7"></circle><circle cx="19" cy="12" r="1.7"></circle></svg>
       </button>
     </div>`;
@@ -229,19 +235,21 @@ function modalHtml() {
       <div style="font-size:11.5px;color:oklch(55% 0.02 320);margin-bottom:14px">Turn one on to add it to your sidebar.</div>`
       : `<div style="font-size:13px;color:oklch(60% 0.02 320);padding:16px 2px 20px">No public playlists from other users yet.</div>`) +
       `<div style="display:flex;justify-content:flex-end"><button onclick="UI.closeModal()" style="background:transparent;border:1px solid oklch(35% 0.03 320);color:#fff;padding:9px 18px;border-radius:18px;font-weight:700;font-size:13px;cursor:pointer">Close</button></div>`;
-    const spotifyTabBody = `
-      <input id="sf-spotify-url" placeholder="Paste a public Spotify playlist link" onkeydown="if(event.key==='Enter')UI.importSpotify()" style="${inputStyle}" />
-      <div style="font-size:11.5px;color:oklch(58% 0.02 320);margin:2px 0 18px;line-height:1.5">Opens the playlist here so you can import its tracks. Public playlists only — private ones need Spotify login (coming later).</div>
-      <div style="display:flex;justify-content:flex-end;gap:10px">
-        <button onclick="UI.closeModal()" style="background:transparent;border:1px solid oklch(35% 0.03 320);color:#fff;padding:9px 18px;border-radius:18px;font-weight:700;font-size:13px;cursor:pointer">Cancel</button>
-        <button onclick="UI.importSpotify()" style="background:oklch(60% 0.2 340);border:none;color:#fff;padding:9px 18px;border-radius:18px;font-weight:700;font-size:13px;cursor:pointer">Import</button>
-      </div>`;
-    const body = tab === 'existing' ? existingTabBody : tab === 'spotify' ? spotifyTabBody : newTabBody;
+    // Spotify-playlist-import tab is disabled: as of Spotify's Feb 2026
+    // Developer Mode restrictions, the Playlist Details/Items endpoints 403
+    // for every playlist (not just private ones) under Client Credentials —
+    // confirmed empirically against multiple public playlist links. Actually
+    // importing one needs full Spotify user OAuth (login/consent/token
+    // storage), which is a real feature to build later, not a quick fix — see
+    // spotify-proxy/server.py's own /playlist endpoint and UI.importSpotify/
+    // UI.cloudDownloadPlaylist in ui.js, still in place and ready to re-wire
+    // once that lands.
+    const body = tab === 'existing' ? existingTabBody : newTabBody;
     return `
     <div style="position:fixed;inset:0;z-index:70;background:rgba(0,0,0,0.5);display:flex;align-items:center;justify-content:center" onclick="UI.closeModal()">
       <div style="width:min(360px,90vw);background:oklch(20% 0.04 328 / 0.55);backdrop-filter:blur(28px) saturate(1.5);-webkit-backdrop-filter:blur(28px) saturate(1.5);border:1px solid oklch(50% 0.03 320 / 0.18);border-radius:14px;padding:22px;box-shadow:0 24px 70px rgba(0,0,0,0.6)" onclick="event.stopPropagation()">
         <div style="font-size:17px;font-weight:800;color:#fff;margin-bottom:14px">Playlists</div>
-        <div style="display:flex;border-bottom:1px solid oklch(28% 0.04 330);margin-bottom:16px">${tabBtn('new', 'New')}${tabBtn('existing', 'Existing')}${tabBtn('spotify', 'Spotify')}</div>
+        <div style="display:flex;border-bottom:1px solid oklch(28% 0.04 330);margin-bottom:16px">${tabBtn('new', 'New')}${tabBtn('existing', 'Existing')}</div>
         ${body}
       </div>
     </div>`;
@@ -314,16 +322,6 @@ function lyricsBodyHtml() {
 }
 
 
-function webYtIconHtml(s) {
-  return `<span title="Play the video on YouTube" onclick='event.stopPropagation();UI.openYouTube(${jsArg(s.artist)}, ${jsArg(s.title)})' style="display:flex;flex-shrink:0;padding:4px;cursor:pointer;color:oklch(70% 0.1 20)">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M23 7.5s-.2-1.6-.9-2.3c-.9-.9-1.9-.9-2.3-1C16.6 4 12 4 12 4s-4.6 0-7.8.2c-.4.1-1.4.1-2.3 1-.7.7-.9 2.3-.9 2.3S1 9.4 1 11.3v1.4c0 1.9.2 3.8.2 3.8s.2 1.6.9 2.3c.9.9 2 .9 2.5 1 1.8.2 7.4.2 7.4.2s4.6 0 7.8-.2c.4-.1 1.4-.1 2.3-1 .7-.7.9-2.3.9-2.3s.2-1.9.2-3.8v-1.4c0-1.9-.2-3.8-.2-3.8zM9.8 15.3V8.7l6.2 3.3-6.2 3.3z"></path></svg>
-          </span>`;
-}
-function webSpIconHtml(s) {
-  return `<a href="${esc(s.link)}" target="_blank" rel="noopener" title="Open on Spotify" onclick="event.stopPropagation()" style="display:flex;flex-shrink:0;padding:4px;color:oklch(70% 0.15 150)">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 1a11 11 0 1 0 0 22 11 11 0 0 0 0-22zm5 15.9c-.2.3-.6.4-.9.2-2.5-1.5-5.7-1.9-9.4-1-.4.1-.7-.1-.8-.5-.1-.4.1-.7.5-.8 4.1-.9 7.6-.5 10.4 1.2.3.2.4.6.2.9zm1.3-3c-.2.4-.7.5-1.1.3-2.9-1.8-7.3-2.3-10.7-1.2-.4.1-.9-.1-1-.5-.1-.4.1-.9.5-1 3.9-1.2 8.8-.6 12.1 1.4.4.2.5.7.2 1zm.1-3.1C15 8.8 9.3 8.6 6 9.6c-.5.2-1-.1-1.2-.6-.2-.5.1-1 .6-1.2 3.8-1.1 10.1-.9 14 1.4.5.3.6.9.3 1.4-.2.4-.9.6-1.3.3z"></path></svg>
-          </a>`;
-}
 // One heart button used everywhere — library song rows, the player bar, the
 // full-screen now-playing view, and web/search rows — so the like control
 // looks and animates identically across the whole app (the search-page style
@@ -381,10 +379,34 @@ function webArtistBitHtml(s) {
     : '';
 }
 
+// Three states for a Spotify-sourced row that isn't in the library yet:
+// a "+" to kick off the .scripted import, a spinner while it's running
+// (S.importing, persisted so it survives a refresh), then it just quietly
+// becomes the "already on your server" checkmark once webSearch()'s next
+// pass finds the resulting file. Non-Spotify rows (no link to import from)
+// and already-local rows get no button / the plain checkmark respectively.
+// onPlayLocal/onImportClick are passed in (rather than built from an index)
+// since callers index into different arrays (S.webRes vs S.likedWeb).
+function webImportIconHtml(s, onPlayLocal, onImportClick) {
+  if (s.localSong) {
+    return `<span title="Already on your server — play the full track" onclick='event.stopPropagation();${onPlayLocal}' style="display:flex;flex-shrink:0;padding:4px;cursor:pointer;color:oklch(72% 0.17 160)">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="9"></circle><polyline points="8 12 11 15 16 9"></polyline></svg>
+          </span>`;
+  }
+  if (s.src !== 'Spotify' || !s.link) return '';
+  if (S.importing.has(s.link)) {
+    return `<span title="Importing…" style="display:flex;flex-shrink:0;padding:4px;color:oklch(70% 0.02 320)">
+            <svg class="spin" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9" opacity=".25"></circle><path d="M21 12a9 9 0 0 0-9-9"></path></svg>
+          </span>`;
+  }
+  return `<span title="Add to your library" onclick='event.stopPropagation();${onImportClick}' style="display:flex;flex-shrink:0;padding:4px;cursor:pointer;color:oklch(75% 0.02 320)">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 17a4 4 0 0 1-.6-7.96A5.5 5.5 0 0 1 18 10a4 4 0 0 1 1 7.87"></path><polyline points="8 17 12 21 16 17"></polyline><line x1="12" y1="12" x2="12" y2="21"></line></svg>
+          </span>`;
+}
+
 function webListHtml(pairs) {
   const curWebKey = (S.queue[S.qi] || {}).webKey;
   return `<div style="display:flex;flex-direction:column;gap:2px">` + pairs.map(({ s, i }) => {
-    const onSpotify = s.src === 'Spotify' && s.link; // real Spotify track link, not a search fallback
     return `
         <div class="songrow ${curWebKey === s.preview ? 'playing' : ''}" style="${s.preview ? '' : 'cursor:default'}" onclick="${s.preview ? `UI.playWebAt(${i})` : ''}">
           <div style="width:40px;height:40px;border-radius:6px;background:oklch(20% 0.05 330);flex-shrink:0;overflow:hidden">
@@ -394,28 +416,28 @@ function webListHtml(pairs) {
             <div style="font-size:14px;font-weight:600;color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(s.title)}</div>
             <div style="font-size:12.5px;color:oklch(65% 0.02 320);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${webArtistBitHtml(s)}${s.album ? ' · ' + esc(s.album) : ''} · <span style="color:oklch(55% 0.06 330)">${s.src}</span>${s.preview ? '' : ' · <span style="color:oklch(55% 0.02 320)">no preview</span>'}</div>
           </div>
-          <div style="font-size:12.5px;color:oklch(60% 0.02 320);flex-shrink:0;display:${isPhone() ? 'none' : 'block'}">${fmt(s.dur)}</div>
-          ${s.localSong ? `<span title="Already on your server — play the full track" onclick="event.stopPropagation();UI.playWebLocal(${i})" style="display:flex;flex-shrink:0;padding:4px;cursor:pointer;color:oklch(72% 0.17 160)">
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="9"></circle><polyline points="8 12 11 15 16 9"></polyline></svg>
-          </span>` : ''}
+          <div style="font-size:12.5px;color:oklch(60% 0.02 320);flex-shrink:0;width:38px;text-align:right;display:${isPhone() ? 'none' : 'block'}">${fmt(s.dur)}</div>
           ${webHeartIconHtml(s, `UI.likeWebSong(${i})`, 'Add to Liked Songs')}
-          ${webYtIconHtml(s)}
-          ${onSpotify ? webSpIconHtml(s) : ''}
+          ${webImportIconHtml(s, `UI.playWebLocal(${i})`, `UI.importWebSong(${i})`)}
           <button class="iconbtn" style="padding:4px;flex-shrink:0" aria-label="More" onclick="UI.webMenu(${i}, event)">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.7"></circle><circle cx="12" cy="12" r="1.7"></circle><circle cx="19" cy="12" r="1.7"></circle></svg>
           </button>
         </div>`;
   }).join('') + `</div>
-        <div style="color:oklch(50% 0.02 320);font-size:12px;padding:14px 4px">Web rows play a 30-second preview when one's available — full tracks open in YouTube / Spotify.</div>`;
+        <div style="color:oklch(50% 0.02 320);font-size:12px;padding:14px 4px">Web rows play a 30-second preview when one's available — full tracks open in YouTube / Spotify from the ⋯ menu.</div>`;
 }
 
 function webLikedListHtml(items) {
-  if (!items.length) return '';
+  // Once a liked web track is confirmed local (webSearch() backfills
+  // rec.localSong when it finds the match), it's a real favourited library
+  // song now — it already shows in the real Liked Songs list above, so it
+  // "graduates" out of this shadow list instead of appearing in both.
+  const pending = items.map((rec, i) => ({ rec, i })).filter(p => !p.rec.localSong);
+  if (!pending.length) return '';
   const curWebKey = (S.queue[S.qi] || {}).webKey;
   return `<div class="sectitle" style="margin-top:26px">Liked from the web</div>
-      <div style="display:flex;flex-direction:column;gap:2px">` + items.map((rec, i) => {
+      <div style="display:flex;flex-direction:column;gap:2px">` + pending.map(({ rec, i }) => {
     const s = { ...rec, liked: true }; // everything in this list is, by definition, liked
-    const onSpotify = s.src === 'Spotify' && s.link;
     return `
         <div class="songrow ${curWebKey === s.preview ? 'playing' : ''}" style="${s.preview ? '' : 'cursor:default'}" onclick="${s.preview ? `UI.playLikedWebAt(${i})` : ''}">
           <div style="width:40px;height:40px;border-radius:6px;background:oklch(20% 0.05 330);flex-shrink:0;overflow:hidden">
@@ -425,10 +447,9 @@ function webLikedListHtml(items) {
             <div style="font-size:14px;font-weight:600;color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(s.title)}</div>
             <div style="font-size:12.5px;color:oklch(65% 0.02 320);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${webArtistBitHtml(s)}${s.album ? ' · ' + esc(s.album) : ''} · <span style="color:oklch(55% 0.06 330)">${s.src}</span>${s.preview ? '' : ' · <span style="color:oklch(55% 0.02 320)">no preview</span>'}</div>
           </div>
-          <div style="font-size:12.5px;color:oklch(60% 0.02 320);flex-shrink:0;display:${isPhone() ? 'none' : 'block'}">${fmt(s.dur)}</div>
+          <div style="font-size:12.5px;color:oklch(60% 0.02 320);flex-shrink:0;width:38px;text-align:right;display:${isPhone() ? 'none' : 'block'}">${fmt(s.dur)}</div>
           ${webHeartIconHtml(s, `UI.unlikeWebAt(${i})`, 'Remove from Liked Songs')}
-          ${webYtIconHtml(s)}
-          ${onSpotify ? webSpIconHtml(s) : ''}
+          ${webImportIconHtml(s, `UI.playLikedWebAt(${i})`, `UI.retryImportLikedAt(${i})`)}
         </div>`;
   }).join('') + `</div>`;
 }

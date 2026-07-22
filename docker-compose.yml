@@ -10,6 +10,13 @@ services:
       - "${NAVIDROME_PORT:-4533}:4533"
     environment:
       ND_SCANSCHEDULE: 1h
+      # Watches MUSIC_DIR for filesystem changes and scans automatically —
+      # 5s debounce (waits for changes to settle, e.g. mid-copy, before
+      # triggering) instead of only picking new files up on the hourly
+      # ND_SCANSCHEDULE above or a manual rescan. Needs a real local/network
+      # filesystem that supports change notifications — known not to work
+      # over SMB shares.
+      ND_SCANNER_WATCHERWAIT: 5s
       ND_LOGLEVEL: info
       ND_SESSIONTIMEOUT: 24h
       ND_ENABLESHARING: "true"

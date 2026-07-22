@@ -155,7 +155,7 @@ function render() {
           <span style="width:18px;text-align:right;font-size:12px;color:oklch(60% 0.02 320);flex-shrink:0">${i + 1}</span>
           <div style="flex:1;min-width:0">
             <div style="font-size:13.5px;font-weight:600;color:${i === S.qi ? 'oklch(75% 0.18 340)' : '#fff'};overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(s.title || s.name)}</div>
-            <div style="font-size:12px;color:oklch(65% 0.02 320);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(s.artist || '')}</div>
+            <div style="font-size:12px;color:oklch(65% 0.02 320);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(fmtArtist(s.artist))}</div>
           </div>
           ${s.viaAutoplay ? `<span title="Added by Autoplay" style="display:flex;flex-shrink:0;color:oklch(65% 0.16 340)">${ICONS.infinity.replace(/width="18" height="18"/, 'width="14" height="14"')}</span>` : ''}
           <div style="font-size:12px;color:oklch(60% 0.02 320);flex-shrink:0">${fmt(s.duration)}</div>
@@ -211,12 +211,12 @@ function renderView(phone) {
     const quickGridHtml = `<div class="qgrid">${quickItems.map(quickTileHtml).join('')}</div>`;
     const madeForHtml = madeFor.length ? `<div class="sectitle">Made for you</div><div class="shelf">${madeFor.map(pl => playlistCardHtml(pl, cardW, true)).join('')}</div>` : '';
     const ml = S.home.moreLike;
-    const mlHtml = ml ? `<div class="sectitle">More like ${esc(ml.artist)}</div><div style="display:flex;flex-direction:column;gap:2px">` + ml.songs.slice(0, 8).map((s, i) => `
+    const mlHtml = ml ? `<div class="sectitle">More like ${esc(fmtArtist(ml.artist))}</div><div style="display:flex;flex-direction:column;gap:2px">` + ml.songs.slice(0, 8).map((s, i) => `
       <div class="songrow" onclick="UI.playMoreLike(${i})">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" style="color:oklch(70% 0.02 320);flex-shrink:0"><polygon points="5 3 21 12 5 21 5 3"></polygon></svg>
         <div style="flex:1;min-width:0">
           <div style="font-size:14px;font-weight:600;color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(s.title)}</div>
-          <div style="font-size:12.5px;color:oklch(65% 0.02 320);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(s.artist)}${s.album ? ' · ' + esc(s.album) : ''}</div>
+          <div style="font-size:12.5px;color:oklch(65% 0.02 320);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(fmtArtist(s.artist))}${s.album ? ' · ' + esc(s.album) : ''}</div>
         </div>
         <div style="font-size:12.5px;color:oklch(60% 0.02 320);flex-shrink:0">${fmt(s.duration)}</div>
       </div>`).join('') + `</div>` : '';
@@ -257,7 +257,7 @@ function renderView(phone) {
           <div style="font-size:11.5px;font-weight:700;letter-spacing:1px;color:oklch(70% 0.02 320);text-transform:uppercase">Album</div>
           <div style="font-size:${phone ? '26px' : '38px'};font-weight:800;color:#fff;line-height:1.1;margin:6px 0 10px">${esc(al.name)}</div>
           <div style="font-size:13.5px;color:oklch(75% 0.02 320)">
-            <span style="color:#fff;font-weight:700;cursor:pointer" onclick='${al.artistId ? `UI.openArtist(${jsArg({ id: al.artistId, name: al.artist })})` : ''}'>${esc(al.artist)}</span>
+            <span style="color:#fff;font-weight:700;cursor:pointer" onclick='${al.artistId ? `UI.openArtist(${jsArg({ id: al.artistId, name: al.artist })})` : ''}'>${esc(fmtArtist(al.artist))}</span>
             ${al.year ? ' · ' + al.year : ''} · ${songs.length} songs · ${Math.max(1, Math.round(total / 60))} min
           </div>
         </div>
@@ -444,11 +444,16 @@ function renderView(phone) {
     }
     const r = S.searchRes;
     const w = S.webRes || [];
+    // Fully de-duped against the "Songs" section above: once a web result
+    // has a local match it's dropped from here entirely, never shown twice.
+    // Liking still isn't lost when that happens — syncLocalFav() (see
+    // search.js/player.js) mirrors it onto the real library favourite, so
+    // the "Songs" row's own heart carries it instead.
     const webPairs = w.map((s, i) => ({ s, i })).filter(p => !p.s.localSong).slice(0, 25);
     const artists = (r && r.artist) || [], albums = (r && r.album) || [], songs = (r && r.song) || [];
     if (!r && S.webLoading && !w.length) return '<div style="color:oklch(60% 0.02 320);font-size:14px;padding:20px 4px">Searching…</div>';
     let out = '';
-    if (songs.length) out += `<div class="sectitle">Songs</div>` + songListHtml(songs.slice(0, 10), { showAlbum: true });
+    if (songs.length) out += `<div class="sectitle">Songs</div>` + songListHtml(songs.slice(0, 10), { showAlbum: true, showServerBadge: true });
     if (artists.length) out += `<div class="sectitle">Artists</div><div class="shelf">${artists.map(ar => artistHtml(ar, 110)).join('')}</div>`;
     if (albums.length) out += `<div class="sectitle">Albums</div><div class="shelf">${albums.map(a => cardHtml(a, cardW)).join('')}</div>`;
     const dzBtn = !S.dzShown && (S.dzExtra || []).length
@@ -483,7 +488,7 @@ function updatePlayerBar() {
       </div>
       <div style="min-width:0">
         <div style="font-size:13.5px;font-weight:600;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:${cur && cur.albumId && !phone ? 'pointer' : 'default'}" ${cur && cur.albumId && !phone ? `onclick='event.stopPropagation();UI.openAlbum(${jsArg(cur.albumId)})'` : ''}>${cur ? esc(cur.title || cur.name) : 'Nothing playing'}</div>
-        <div style="font-size:12.5px;color:oklch(65% 0.02 320);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:${cur && cur.artistId && !phone ? 'pointer' : 'default'}" ${cur && cur.artistId && !phone ? `onclick='event.stopPropagation();UI.openArtist(${jsArg({ id: cur.artistId, name: cur.artist })})'` : ''}>${cur ? esc(cur.artist || '') : 'Pick an album or song'}</div>
+        <div style="font-size:12.5px;color:oklch(65% 0.02 320);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:${cur && cur.artistId && !phone ? 'pointer' : 'default'}" ${cur && cur.artistId && !phone ? `onclick='event.stopPropagation();UI.openArtist(${jsArg({ id: cur.artistId, name: cur.artist })})'` : ''}>${cur ? esc(fmtArtist(cur.artist)) : 'Pick an album or song'}</div>
       </div>
       ${cur && cur.id ? heartBtnHtml(favOn, `UI.favSong(${jsArg(cur.id)})`, { size: 16 }) : ''}
     </div>
@@ -575,7 +580,7 @@ function nowPlayingHtml() {
       </button>
       <div style="text-align:center;min-width:0;padding:0 10px">
         <div style="font-size:10.5px;font-weight:700;letter-spacing:1px;color:oklch(70% 0.02 320);text-transform:uppercase">${cur.viaAutoplay ? 'Autoplay' : 'Now Playing'}</div>
-        <div style="font-size:12.5px;font-weight:600;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:220px">${esc(cur.album || cur.artist || '')}</div>
+        <div style="font-size:12.5px;font-weight:600;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:220px">${esc(cur.album || fmtArtist(cur.artist))}</div>
       </div>
       <button class="iconbtn" style="padding:6px" aria-label="More" onclick="UI.queueMenu(${S.qi}, event)">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.7"></circle><circle cx="12" cy="12" r="1.7"></circle><circle cx="19" cy="12" r="1.7"></circle></svg>
@@ -589,7 +594,7 @@ function nowPlayingHtml() {
     <div style="padding:14px 28px 0;display:flex;align-items:center;gap:14px">
       <div style="flex:1;min-width:0">
         <div style="font-size:21px;font-weight:800;color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:${cur.albumId ? 'pointer' : 'default'}" ${cur.albumId ? `onclick='UI.closeNowPlaying();UI.openAlbum(${jsArg(cur.albumId)})'` : ''}>${esc(cur.title || cur.name || '')}</div>
-        <div style="font-size:14.5px;color:oklch(70% 0.02 320);margin-top:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:${cur.artistId ? 'pointer' : 'default'}" ${cur.artistId ? `onclick='UI.closeNowPlaying();UI.openArtist(${jsArg({ id: cur.artistId, name: cur.artist })})'` : ''}>${esc(cur.artist || '')}</div>
+        <div style="font-size:14.5px;color:oklch(70% 0.02 320);margin-top:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:${cur.artistId ? 'pointer' : 'default'}" ${cur.artistId ? `onclick='UI.closeNowPlaying();UI.openArtist(${jsArg({ id: cur.artistId, name: cur.artist })})'` : ''}>${esc(fmtArtist(cur.artist))}</div>
       </div>
       ${cur.id ? heartBtnHtml(favOn, `UI.favSong(${jsArg(cur.id)})`, { size: 22 }) : ''}
     </div>

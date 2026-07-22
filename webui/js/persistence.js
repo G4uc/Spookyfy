@@ -94,6 +94,20 @@ function saveLikedPlaylists(set) {
   try { localStorage.setItem('sf-likedpl-' + S.auth.u, JSON.stringify([...set])); } catch (e) {}
 }
 
+/* ================= in-progress .scripted imports (per-user, persisted) ================= */
+// Survives a refresh while a track is mid-import — cleared once a search
+// finds the resulting local file, or once its own deadline passes without
+// one (see webSearch()/ensureImportPoll()/importTimeoutMs() in search.js).
+// Stored as link -> deadline ms so the timeout survives a refresh too.
+function loadImporting() {
+  if (!S.auth) { S.importing = new Map(); return; }
+  try { S.importing = new Map(JSON.parse(localStorage.getItem('sf-importing-' + S.auth.u)) || []); } catch (e) { S.importing = new Map(); }
+}
+function saveImporting() {
+  if (!S.auth) return;
+  try { localStorage.setItem('sf-importing-' + S.auth.u, JSON.stringify([...S.importing])); } catch (e) {}
+}
+
 /* ================= shown public playlists (per-user, persisted) ================= */
 function loadShownPublicIds() {
   if (!S.auth) return new Set();
@@ -108,7 +122,11 @@ function saveShownPublicIds(ids) {
 // Lets a refresh land you back where you were instead of always on Home.
 // Search is deliberately never persisted — it's a transient overlay, not a
 // place you'd want to reopen to an empty box.
-const VIEW_KINDS = ['home', 'albums', 'album', 'artists', 'artist', 'webartist', 'liked', 'radios', 'shares', 'playlist', 'spotifyPlaylist'];
+// 'spotifyPlaylist' deliberately excluded — the modal tab that reached it is
+// disabled (see components.js modalHtml), and excluding it here means a view
+// persisted from before that change is rejected wholesale on load instead of
+// being restored and immediately re-firing its now-blocked playlist fetch.
+const VIEW_KINDS = ['home', 'albums', 'album', 'artists', 'artist', 'webartist', 'liked', 'radios', 'shares', 'playlist'];
 function saveViewState() {
   if (!S.auth) return;
   let view = S.view;

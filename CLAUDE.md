@@ -93,18 +93,24 @@ remove songs, all via in-app UI), in-app radio-station management
 (create/edit/delete, admin-only), a song ⋯ context menu (favourite, queue,
 radio, share, download, add to playlist), a queue side panel, and a lyrics
 side panel (synced line-by-line when available via the lyrics plugin, plain
-text fallback, empty state otherwise). **Spotify playlist import**: the "+ New
-playlist" modal has a "Spotify" tab — paste a public playlist link and it
-opens as an in-app `spotifyPlaylist` view (the Spotify track list rendered
-with the same `webListHtml` rows as web search) via the proxy's `/playlist`
-endpoint. Every playlist page (local Navidrome *and* imported Spotify) carries
-three header buttons built by `playlistActionsHtml` (`webui/js/components.js`):
-**Like** favourites the playlist itself (client-side, since Subsonic has no
-playlist-star API — stored per-user in `sf-likedpl-<user>`, keyed `nd:<id>` /
-`sp:<id>`), and on a Spotify playlist additionally imports every track;
-**Cloud Download** runs the import script for every track one at a time
-(enabled only on Spotify playlists — local tracks are already in the library);
-**Download** is disabled for now (future: zip export on desktop, on-device
+text fallback, empty state otherwise). **Spotify playlist import (currently
+disabled)**: the "+ New playlist" modal's "Spotify" tab was removed from
+`modalHtml()` (`webui/js/components.js`) — confirmed empirically that
+Spotify's Feb 2026 Developer Mode now 403s the Playlist Details/Items
+endpoints for *every* playlist under Client Credentials, not just private
+ones (see "Spotify integration gotcha" below), so pasting a link never worked. The rest of the plumbing is still in place, dormant, ready to
+re-wire once real Spotify user OAuth exists: `UI.importSpotify` opens an
+in-app `spotifyPlaylist` view (Spotify tracks rendered with the same
+`webListHtml` rows as web search) via the proxy's `/playlist` endpoint; every
+playlist page (local Navidrome *and*, once re-enabled, imported Spotify) would
+carry three header buttons built by `playlistActionsHtml`
+(`webui/js/components.js`): **Like** favourites the playlist itself
+(client-side, since Subsonic has no playlist-star API — stored per-user in
+`sf-likedpl-<user>`, keyed `nd:<id>` / `sp:<id>`), and on a Spotify playlist
+would additionally import every track; **Cloud Download** runs the import
+script for every track one at a time (Spotify playlists only — local tracks
+are already in the library); **Download** is disabled for now (future: zip
+export on desktop, on-device
 save in the planned `.apk`). The like/heart control is one shared component
 (`heartBtnHtml`) used identically on song rows, the player bar, now-playing,
 and web/search rows. Autoplay keeps similar music playing
@@ -174,9 +180,17 @@ Spotify results silently vanish from search, check the `limit` param first —
 Spotify returns a plain 400 `"Invalid limit"`, and both `spotify-proxy` and
 `navidrome-win/mock_server.py` forward that status/body through rather than
 swallowing it into a generic 502, so it should show up in the browser
-Network tab.
+Network tab. The same Developer Mode restrictions also block the Playlist
+Details/Items endpoints entirely under Client Credentials — confirmed against
+several playlist links, including genuinely public ones (403/404 straight
+from Spotify) — which is why Spotify playlist import is currently disabled
+(see "What's implemented" above).
 
 ## Working notes (Pi)
+- Navidrome watches `MUSIC_DIR` for filesystem changes and scans
+  automatically (`ND_SCANNER_WATCHERWAIT: 5s` in `docker-compose.yml`) —
+  new/changed files show up in the library within a few seconds, on top of
+  the hourly `ND_SCANSCHEDULE` fallback. Known not to work over SMB shares.
 - `webui/` is live-mounted into nginx, so editing any file under it (`index.html`,
   `css/styles.css`, any `js/*.js`) needs **no restart** — just reload the
   browser. Only `docker compose` changes or `nginx/spookyfi.conf` edits need

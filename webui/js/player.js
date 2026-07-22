@@ -140,11 +140,29 @@ async function playAlbumId(id) {
   } catch (e) { console.warn(e); }
 }
 function fmt(sec) { sec = Math.round(sec || 0); return Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0'); }
+// Navidrome (and the ID3 tags it reads) joins multiple artists with "/" —
+// e.g. "The Weeknd/Daft Punk" — display-only, so it reads like a normal list.
+function fmtArtist(artist) { return (artist || '').replace(/\//g, ', '); }
 
 async function toggleFavSong(id) {
   const has = S.favSongIds.has(id);
   try { await sub(has ? 'unstar' : 'star', { id }); if (has) S.favSongIds.delete(id); else S.favSongIds.add(id); } catch (e) {}
   render();
+}
+// Keeps a web-search "like" and the real library favourite in sync once a
+// web result and a local song are known to be the same track — otherwise
+// liking a web result only ever touches the client-side likedWeb list, and
+// the real library row (e.g. in the "Songs" search section) never reflects
+// it, even after the track gets imported and matched locally.
+async function syncLocalFav(localSong, liked) {
+  if (!localSong || !localSong.id) return;
+  const has = S.favSongIds.has(localSong.id);
+  if (has === liked) return;
+  try {
+    await sub(liked ? 'star' : 'unstar', { id: localSong.id });
+    if (liked) S.favSongIds.add(localSong.id); else S.favSongIds.delete(localSong.id);
+    render();
+  } catch (e) {}
 }
 async function toggleFavAlbum(id, ev) {
   if (ev) ev.stopPropagation();

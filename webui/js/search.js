@@ -6,12 +6,28 @@ async function doSearch() {
   if (!q) return;
   saveRecentSearch(q);
   webSearch(); // web catalogs load in parallel; renders its section when done
+  await refreshLibrarySearch(q);
+  render(); refocusSearch();
+}
+// The "Songs"/"Artists"/"Albums" section of S.searchRes — split out from
+// doSearch() so the import poll can refresh it too (it needs to reflect a
+// freshly-imported track becoming a real library song, not just update
+// webRes's own localSong matching) without re-bumping the recent-searches
+// list on every poll tick.
+async function refreshLibrarySearch(q) {
   try {
     const r = await sub('search3', { query: q, artistCount: 8, albumCount: 12, songCount: 25 });
     if (S.q.trim() !== q) return; // stale
     S.searchRes = r.searchResult3 || {};
   } catch (e) { S.searchRes = {}; }
-  render(); refocusSearch();
+}
+// Shared fuzzy title/artist matcher — used by webSearch() to flag "already
+// in your library" on results, and by checkImportsAgainstLibrary() to
+// detect a completed import independently of what's currently on screen.
+const normTrack = (t) => (t || '').toLowerCase().replace(/\(.*?\)|\[.*?\]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+function findLocalMatch(libSongs, title, artist) {
+  return libSongs.find(ls => normTrack(ls.title) === normTrack(title)
+    && (normTrack(ls.artist).includes(normTrack(artist)) || normTrack(artist).includes(normTrack(ls.artist)))) || null;
 }
 async function webSearch() {
   const q = S.q.trim();
@@ -27,9 +43,6 @@ async function webSearch() {
   ]);
   if (S.q.trim() !== q) return; // stale response
   const libSongs = (lib && lib.searchResult3 && lib.searchResult3.song) || [];
-  const norm = (t) => (t || '').toLowerCase().replace(/\(.*?\)|\[.*?\]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
-  const findLocal = (title, artist) => libSongs.find(ls => norm(ls.title) === norm(title)
-    && (norm(ls.artist).includes(norm(artist)) || norm(artist).includes(norm(ls.artist))));
 
   // Spotify has much better search relevance and artwork, so it's the primary
   // (and only default) result list. Its API gives no playable preview audio
@@ -37,11 +50,11 @@ async function webSearch() {
   // Deezer hits Spotify didn't already cover are held back rather than shown,
   // available on demand via the "Search Deezer too" button.
   const dzByKey = new Map();
-  ((dz && dz.data) || []).forEach(x => dzByKey.set(norm(x.title) + '|' + norm(x.artist && x.artist.name), x));
+  ((dz && dz.data) || []).forEach(x => dzByKey.set(normTrack(x.title) + '|' + normTrack(x.artist && x.artist.name), x));
   const res = [];
   ((sp && sp.tracks && sp.tracks.items) || []).forEach(x => {
     const artistName = x.artists && x.artists[0] && x.artists[0].name;
-    const key = norm(x.name) + '|' + norm(artistName);
+    const key = normTrack(x.name) + '|' + normTrack(artistName);
     const dzMatch = dzByKey.get(key);
     if (dzMatch) dzByKey.delete(key);
     res.push({
@@ -64,18 +77,121 @@ async function webSearch() {
     const k = (r.title + '|' + (r.artist || '')).toLowerCase();
     if (seen.has(k)) return false; seen.add(k); return true;
   });
-  // Merge Spotify + Deezer into one list so results still show when a track is
-  // on only one service (or when Spotify is unreachable). Spotify-sourced rows
-  // keep their real Spotify link; Deezer-only rows are shown too (YouTube-only).
-  S.webRes = dedup(res.concat(extra));
-  S.dzExtra = [];
-  S.dzShown = true;
+  // Spotify-only by default — Deezer-only hits (no Spotify match) are held
+  // back in S.dzExtra behind the "Search Deezer too" button rather than
+  // shown automatically, unless the user already asked to see them for this
+  // same search (S.dzShown stays true across the import poll's background
+  // re-searches, so clicking the button doesn't get silently undone a few
+  // seconds later).
+  if (S.dzShown) {
+    S.webRes = dedup(res.concat(extra));
+    S.dzExtra = [];
+  } else {
+    S.webRes = dedup(res);
+    S.dzExtra = dedup(extra);
+  }
   S.webRes.forEach(r => {
-    r.localSong = findLocal(r.title, r.artist) || null;
+    r.localSong = findLocalMatch(libSongs, r.title, r.artist);
     r.liked = S.likedWeb.some(w => w.link === r.link);
+    if (r.localSong) {
+      // Catches up a song liked (or sent through .scripted) before it had a
+      // local match — the library row's own heart (a separate, real
+      // Navidrome favourite) stops looking "unliked" once the two are known
+      // to be the same track, and an in-progress import is done once the
+      // file it produced is actually found.
+      if (r.liked) {
+        syncLocalFav(r.localSong, true);
+        const rec = S.likedWeb.find(w => w.link === r.link);
+        if (rec && !rec.localSong) { rec.localSong = r.localSong; saveLikedWeb(); }
+      }
+      if (S.importing.has(r.link)) { S.importing.delete(r.link); saveImporting(); }
+    }
   });
   S.webLoading = false;
   render(); refocusSearch();
+}
+
+/* ================= .scripted import (link + name -> local file) ================= */
+// Longer tracks reasonably take longer to fetch/convert, so the timeout
+// scales with the song's own length instead of one fixed number for
+// everything: 30s base (covers a ~3min song), +10s for every 2 minutes
+// beyond that — a 3min song times out at 30s, a 5min one at 40s, etc.
+function importTimeoutMs(durationSec) {
+  const minutes = (durationSec || 180) / 60;
+  const extra = Math.max(0, minutes - 3);
+  return 30000 + 10000 * Math.ceil(extra / 2);
+}
+function startImport(s) {
+  if (!s.link || s.localSong || S.importing.has(s.link)) return;
+  S.importing.set(s.link, Date.now() + importTimeoutMs(s.dur));
+  saveImporting();
+  ensureImportPoll();
+  const name = (s.artist ? s.artist + ' - ' : '') + (s.title || 'track');
+  importTrack(s.link, name).then((r) => {
+    if (!r.ok) { S.importing.delete(s.link); saveImporting(); toast('Import failed to start'); render(); }
+  }).catch(() => { S.importing.delete(s.link); saveImporting(); toast('Import failed to start'); render(); });
+}
+// Looks each pending import up by its own title/artist directly — unlike
+// webSearch()'s matching (a side effect of whatever's currently typed in
+// the search box), this doesn't depend on being on the search view at all,
+// or on the box still holding the same query you liked/imported from. Without
+// this, checking progress from the Liked Songs page (where the pending
+// import also shows a spinner) never resolved: nothing was re-querying the
+// library for it unless you happened to still be on the exact search that
+// started it.
+async function checkImportsAgainstLibrary() {
+  if (!S.importing.size) return;
+  for (const link of [...S.importing.keys()]) {
+    const likedRec = (S.likedWeb || []).find(w => w.link === link);
+    const webItem = (S.webRes || []).find(r => r.link === link);
+    const title = (likedRec && likedRec.title) || (webItem && webItem.title);
+    const artist = (likedRec && likedRec.artist) || (webItem && webItem.artist);
+    if (!title) continue;
+    let libSongs;
+    try {
+      const r = await sub('search3', { query: title, artistCount: 0, albumCount: 0, songCount: 25 });
+      libSongs = (r.searchResult3 && r.searchResult3.song) || [];
+    } catch (e) { continue; }
+    const match = findLocalMatch(libSongs, title, artist);
+    if (!match) continue;
+    S.importing.delete(link);
+    saveImporting();
+    if (webItem) webItem.localSong = match;
+    if (likedRec) {
+      syncLocalFav(match, true);
+      if (!likedRec.localSong) { likedRec.localSong = match; saveLikedWeb(); }
+    }
+  }
+}
+// Runs every few seconds while something is importing, so a row flips from
+// loading to "already on your server" on its own once Navidrome's file
+// watcher scans the new track in — no manual re-search needed, and no
+// requirement to be sitting on any particular page. Also times out anything
+// still unmatched past its own deadline (see importTimeoutMs), reverting its
+// row back to the download icon so it can be retried rather than spinning
+// forever. Stops itself once nothing is left importing.
+let importPollTimer = null;
+function ensureImportPoll() {
+  if (importPollTimer || !S.importing.size) return;
+  importPollTimer = setInterval(() => {
+    if (!S.importing.size) { clearInterval(importPollTimer); importPollTimer = null; return; }
+    const now = Date.now();
+    let timedOut = false;
+    S.importing.forEach((deadline, link) => {
+      if (now > deadline) {
+        S.importing.delete(link);
+        timedOut = true;
+        const name = ((S.webRes || []).find(r => r.link === link) || (S.likedWeb || []).find(w => w.link === link) || {}).title || 'Track';
+        toast(`"${name}" import timed out — try again`);
+      }
+    });
+    if (timedOut) saveImporting();
+    checkImportsAgainstLibrary().then(render); // always runs, even if timing out just emptied S.importing — otherwise a render could get silently skipped
+    if (S.view.kind === 'search' && S.q.trim()) {
+      webSearch();
+      refreshLibrarySearch(S.q.trim()).then(render);
+    }
+  }, 5000);
 }
 function refocusSearch() {
   const el = document.getElementById('sf-search');

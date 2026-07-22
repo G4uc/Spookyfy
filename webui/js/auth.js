@@ -12,5 +12,7 @@ async function login(user, pass) {
   loadQueueState();
   loadCovers();
   loadLikedWeb();
+  loadImporting();
+  ensureImportPoll();
 }
 function logout() { localStorage.removeItem('sf-auth'); S.auth = null; render(); }

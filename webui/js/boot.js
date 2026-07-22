@@ -17,9 +17,11 @@ loadHistory();
 loadQueueState();
 loadCovers();
 loadLikedWeb();
+loadImporting();
 if (S.auth) {
   render();
   sub('ping').then(() => loadSidebar().then(loadView)).catch(() => { logout(); });
+  ensureImportPoll();
 } else {
   render();
 }

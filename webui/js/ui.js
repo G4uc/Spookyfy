@@ -357,21 +357,23 @@ const UI = {
       if (s.liked) {
         S.justLikedWeb = s.link;
         if (!S.likedWeb.some(w => w.link === s.link)) {
-          S.likedWeb.unshift({ link: s.link, title: s.title, artist: s.artist, album: s.album, art: s.art, dur: s.dur, src: s.src, artistLink: s.artistLink, preview: s.preview });
+          S.likedWeb.unshift({ link: s.link, title: s.title, artist: s.artist, album: s.album, art: s.art, dur: s.dur, src: s.src, artistLink: s.artistLink, preview: s.preview, localSong: s.localSong || null });
         }
       } else {
         S.likedWeb = S.likedWeb.filter(w => w.link !== s.link);
       }
       saveLikedWeb();
     }
+    syncLocalFav(s.localSong, s.liked);
+    if (s.liked && s.src === 'Spotify') startImport(s); // before render() so the icon shows loading immediately, not next render
     render();
     S.justLikedWeb = null; // one-shot pop animation — don't replay on later unrelated renders
-    if (s.liked && s.src === 'Spotify' && s.link) {
-      const name = (s.artist ? s.artist + ' - ' : '') + (s.title || 'track');
-      importTrack(s.link, name).then((r) => {
-        if (!r.ok) toast('Import failed to start');
-      }).catch(() => toast('Import failed to start'));
-    }
+  },
+  importWebSong: (i) => {
+    const s = (S.webRes || [])[i];
+    if (!s || s.src !== 'Spotify') return;
+    startImport(s);
+    render();
   },
   importSpotify: () => {
     const el = document.getElementById('sf-spotify-url');
@@ -403,12 +405,19 @@ const UI = {
     saveLikedWeb();
     const match = (S.webRes || []).find(r => r.link === w.link);
     if (match) match.liked = false;
+    syncLocalFav(w.localSong || (match && match.localSong), false);
     render();
   },
   playLikedWebAt: (i) => {
     const w = (S.likedWeb || [])[i];
     if (!w || !w.preview) return;
     playQueue([{ id: null, webKey: w.preview, title: w.title + ' (preview)', artist: w.artist, album: w.album, streamOverride: w.preview, coverOverride: w.art }], 0);
+  },
+  retryImportLikedAt: (i) => {
+    const w = (S.likedWeb || [])[i];
+    if (!w || w.src !== 'Spotify') return;
+    startImport(w);
+    render();
   },
   nav: (id) => {
     // 'radios' isn't in NAV_MAIN (moved to the account menu to keep the
