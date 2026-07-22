@@ -77,6 +77,8 @@ function render() {
       </div>
     </div>
 
+    ${S.playlistImportBatch ? importBatchBannerHtml() : ''}
+
     <div style="flex:1;display:flex;min-height:0;position:relative;z-index:31">
       ${overlay ? `<div id="sf-backdrop" onclick="UI.closeSidebar()" style="display:${S.sidebarOpen ? 'block' : 'none'};position:fixed;top:56px;bottom:${playerH}px;left:0;right:0;background:rgba(0,0,0,0.55);z-index:15"></div>` : ''}
 

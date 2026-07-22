@@ -91,7 +91,10 @@ def _import_worker():
             if platform.system() == "Windows":
                 cmd = ["powershell", "-ExecutionPolicy", "Bypass", "-File", SCRIPTED_PATH, "-dlink", link, "-dname", name]
             else:
-                cmd = [SCRIPTED_PATH, "-dlink", link, "-dname", name]
+                # Positional args via bash, not -dlink/-dname flags — confirmed
+                # 2026-07-22 as the invocation that actually works for the
+                # real script on the Pi.
+                cmd = ["bash", SCRIPTED_PATH, link, name]
             result = subprocess.run(cmd, cwd=workdir, timeout=SCRIPTED_TIMEOUT)  # wait → next only after this finishes
             if result.returncode == 0:
                 _add_report(link, "success")

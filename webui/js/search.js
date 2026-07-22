@@ -347,6 +347,17 @@ async function checkImportsAgainstLibrary() {
 // file in yet, it re-arms a short extra window so the next couple of ticks
 // keep trying instead of silently going back to "not downloaded" until
 // something is clicked again.
+// Removes `link` from the active playlist-import batch (if any) once it's
+// resolved one way or the other, recording a failure reason when given one.
+// Called from every place a link can finish: the immediate synchronous
+// resolutions inside importPlaylistTracks itself, a "failed" report, a
+// successful library match, and a timeout — see each call site below.
+function markBatchResolved(link, failInfo) {
+  const batch = S.playlistImportBatch;
+  if (!batch || !batch.links.has(link)) return;
+  batch.links.delete(link);
+  if (failInfo) batch.failed.push(failInfo);
+}
 async function processScriptedReports() {
   let reports;
   try {
@@ -360,7 +371,9 @@ async function processScriptedReports() {
       if (wasTracked) saveImporting();
       const { likedRec, webItem, pendingTrack } = findTrackRefsByLink(rep.link);
       const name = (webItem && webItem.title) || (likedRec && likedRec.title) || (pendingTrack && pendingTrack.title) || 'Track';
-      toast(`"${name}" import failed${rep.error ? ' — ' + rep.error : ''}`);
+      const errText = rep.error || 'unknown error';
+      toast(`"${name}" import failed — ${errText}`);
+      markBatchResolved(rep.link, { name, error: errText });
       continue;
     }
     const match = await resolveLinkAgainstLibrary(rep.link);
@@ -368,6 +381,8 @@ async function processScriptedReports() {
       S.importing.set(rep.link, Date.now() + 20000); // not scanned in yet — keep trying a bit longer
       saveImporting();
       ensureImportPoll();
+    } else {
+      markBatchResolved(rep.link);
     }
   }
   render();
@@ -393,6 +408,7 @@ function ensureImportPoll() {
         timedOut = true;
         const name = ((S.webRes || []).find(r => r.link === link) || (S.likedWeb || []).find(w => w.link === link) || {}).title || 'Track';
         toast(`"${name}" import timed out — try again`);
+        markBatchResolved(link, { name, error: 'timed out (no response from the script)' });
       }
     });
     if (timedOut) saveImporting();

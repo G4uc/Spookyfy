@@ -18,7 +18,7 @@ Self-hosted Spotify alternative running on a Raspberry Pi 5, built on top of
 1. Put music in `/mnt/media/music` (`Artist/Album/track.mp3` layout works
    best). Different path or ports? Edit `settings.conf` — see below — rather
    than `docker-compose.yml` directly.
-2. `docker compose up -d`
+2. `./up.sh`
 3. Open `http://<host>:4533` once to create the Navidrome admin account.
 4. Open `http://<host>:4534` — the Spookyfi UI — and log in with that account.
 
@@ -26,23 +26,30 @@ Port 4533 is stock Navidrome (admin UI), port 4534 is Spookyfi.
 
 ### `settings.conf`
 
-Non-secret, shared config (music library path, host ports) lives in
-`settings.conf` at the project root, not hardcoded in `docker-compose.yml`.
-It's committed to git with working defaults, so a fresh clone needs no setup.
+Non-secret, shared config (music library path, host ports, the track-import
+script path) lives in `settings.conf` at the project root, not hardcoded in
+`docker-compose.yml`. It's committed to git with working defaults, so a
+fresh clone needs no setup.
 
 `docker-compose.yml` falls back to these same defaults on its own
 (`${MUSIC_DIR:-/mnt/media/music}` etc.), so it works even if this file is
-never touched. To actually change a value, `docker compose` needs it in its
-environment — either export it before running compose:
+never touched. But a bare `docker compose up -d` **ignores** `settings.conf`
+— it's not the magic `.env` filename compose auto-loads — so a changed value
+silently has no effect unless you run:
 
 ```bash
-set -a; source settings.conf; set +a
-docker compose up -d
+./up.sh
 ```
 
-or copy the value into `.env` instead (same file your API keys already live
-in). Editing `settings.conf` alone, without one of those two steps, won't
-change anything `docker compose` sees.
+which sources both `settings.conf` and `.env` into the shell before calling
+`docker compose up -d`. Don't use `docker compose --env-file settings.conf
+up -d` instead — `--env-file` *replaces* the default `.env` lookup rather
+than adding to it, which silently drops `SPOTIFY_CLIENT_ID`/
+`SPOTIFY_CLIENT_SECRET`/`LASTFM_APIKEY`/`LASTFM_SECRET` (they live in `.env`,
+not `settings.conf`) and breaks Spotify/Last.fm. **Always re-run `./up.sh`
+after a `git pull`**, not just `docker compose restart` — changed bind-mount
+sources (like `SCRIPTED_PATH`) only take effect on container recreation, not
+a plain restart.
 
 ## Recommendations ("the algorithm")
 

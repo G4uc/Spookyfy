@@ -1,5 +1,31 @@
 "use strict";
 /* ================= render components ================= */
+// Persistent playlist-import progress bar (see S.playlistImportBatch,
+// importPlaylistTracks/markBatchResolved in ui.js/search.js) — replaces
+// relying on toasts alone, which overwrite each other and are easy to miss
+// entirely on a long playlist (e.g. 124 tracks vs 14). Stays visible across
+// renders until dismissed, showing live progress and any failures with
+// their actual error text instead of going quiet with no feedback.
+function importBatchBannerHtml() {
+  const b = S.playlistImportBatch;
+  if (!b) return '';
+  const resolved = b.total - b.links.size;
+  const failCount = b.failed.length;
+  const active = b.links.size > 0;
+  const failList = b.expanded ? `
+    <div style="max-height:180px;overflow-y:auto;margin-top:8px;padding-top:8px;border-top:1px solid oklch(30% 0.05 330 / 0.6);display:flex;flex-direction:column;gap:3px">
+      ${b.failed.map(f => `<div style="font-size:12.5px;color:oklch(78% 0.14 25)">${esc(f.name)} — ${esc(f.error)}</div>`).join('')}
+    </div>` : '';
+  return `
+    <div style="padding:10px 20px;background:oklch(18% 0.05 330 / 0.92);border-bottom:1px solid oklch(30% 0.05 330 / 0.5);font-size:13.5px;color:#fff;position:relative;z-index:31">
+      <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
+        <span>${active ? 'Importing playlist' : 'Playlist import finished'}: ${resolved}/${b.total}${failCount ? ` · <span style="color:oklch(78% 0.14 25)">${failCount} failed</span>` : ''}</span>
+        ${failCount ? `<span style="cursor:pointer;text-decoration:underline;opacity:.85" onclick="UI.toggleImportBatchDetails()">${b.expanded ? 'Hide' : 'Show'} failures</span>` : ''}
+        <span style="margin-left:auto;cursor:pointer;opacity:.7;padding:2px 4px" onclick="UI.dismissImportBatch()" aria-label="Dismiss">✕</span>
+      </div>
+      ${failList}
+    </div>`;
+}
 function cardHtml(a, w) {
   const playing = S.queue.length && S.queue[S.qi] && S.queue[S.qi].albumId === a.id;
   return `

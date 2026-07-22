@@ -71,13 +71,16 @@ services:
     # (beyond a shell to run it) are unknown to this compose file, and glibc
     # is the safer default for an arbitrary pre-built script. Swap the image,
     # or add packages, if it needs something this doesn't have.
-    image: python:3.12-slim
+    build: ./scripted-proxy
     container_name: scripted-proxy
+    user: "1000:1000"
     restart: unless-stopped
     environment:
       SCRIPTED_PATH: /app/scripted-script
+      HOME: /tmp
     volumes:
       - ./scripted-proxy:/app/proxy:ro
+      - ${MUSIC_DIR:-/mnt/media/music}:/mnt/media/music
       # Host path from settings.conf (SCRIPTED_PATH) — wherever the actual
       # script lives on this machine, whatever it's actually named. No
       # fallback default (unlike MUSIC_DIR above): if it's unset, this mounts

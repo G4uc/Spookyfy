@@ -14,6 +14,13 @@ async function importPlaylistTracks(tracks, opts) {
   opts = opts || {};
   const list = (tracks || []).filter(t => t && t.link && t.src === 'Spotify' && !t.localSong);
   if (!list.length) { toast('No importable Spotify tracks here'); return; }
+  // Drives the persistent progress banner (render.js) instead of a string of
+  // toasts that overwrite each other and get missed entirely on a long
+  // playlist — this is what was silently "doing nothing" from the user's
+  // perspective on a 124-track import versus a 14-track one, even though
+  // individual failures were being reported, just too fast/easy to miss.
+  const batch = { total: list.length, links: new Set(list.map(t => t.link)), failed: [], expanded: false };
+  S.playlistImportBatch = batch;
   let started = 0, skipped = 0, failed = 0, alreadyLocal = 0;
   for (const t of list) {
     const name = (t.artist ? t.artist + ' - ' : '') + (t.title || 'track');
@@ -21,12 +28,13 @@ async function importPlaylistTracks(tracks, opts) {
       S.likedWeb.unshift({ link: t.link, title: t.title, artist: t.artist, album: t.album, art: t.art, dur: t.dur, src: t.src, artistLink: t.artistLink, preview: t.preview });
       t.liked = true;
     }
-    if (S.importing.has(t.link)) { skipped++; continue; }
+    if (S.importing.has(t.link)) { skipped++; markBatchResolved(t.link); render(); continue; }
     const already = await findAlreadyLocal(t.title, t.artist);
     if (already) {
       t.localSong = already;
       await graduatePendingLink(t.link, already);
       alreadyLocal++;
+      markBatchResolved(t.link);
       render(); // row flips to the checkmark/cloud right away, not just at the end
       continue;
     }
@@ -34,11 +42,22 @@ async function importPlaylistTracks(tracks, opts) {
     render(); // row flips to the spinner right away, before waiting on the POST below
     try {
       const r = await importTrack(t.link, name);
-      if (!r.ok) { S.importing.delete(t.link); failed++; render(); continue; }
-    } catch (e) { S.importing.delete(t.link); failed++; render(); continue; }
+      if (!r.ok) {
+        S.importing.delete(t.link); failed++;
+        markBatchResolved(t.link, { name, error: `couldn't start (HTTP ${r.status})` });
+        render(); continue;
+      }
+    } catch (e) {
+      S.importing.delete(t.link); failed++;
+      markBatchResolved(t.link, { name, error: "couldn't reach the import service" });
+      render(); continue;
+    }
+    // Left in batch.links — it's now queued server-side; markBatchResolved
+    // fires later from processScriptedReports/the poll timeout once its
+    // actual outcome (success or failure) is known.
     started++;
     saveImporting();
-    toast(`Importing ${started}/${list.length - skipped - alreadyLocal}…`);
+    render();
   }
   ensureImportPoll();
   if (opts.like) saveLikedWeb();
@@ -47,7 +66,7 @@ async function importPlaylistTracks(tracks, opts) {
   if (started) parts.push(`${started} queued`);
   if (alreadyLocal) parts.push(`${alreadyLocal} already downloaded`);
   if (skipped) parts.push(`${skipped} already in progress`);
-  if (failed) parts.push(`${failed} failed`);
+  if (failed) parts.push(`${failed} failed to start`);
   toast(parts.length ? parts.join(', ') : 'Nothing to import');
 }
 // Matches a parsed export list (parsePlaylistExport in search.js) against the
@@ -226,6 +245,8 @@ const UI = {
   },
   closeMenu: () => { S.menu = null; render(); },
   closeModal: () => { S.modal = null; S.cropState = null; S.coverTarget = null; render(); },
+  toggleImportBatchDetails: () => { if (S.playlistImportBatch) S.playlistImportBatch.expanded = !S.playlistImportBatch.expanded; render(); },
+  dismissImportBatch: () => { S.playlistImportBatch = null; render(); },
   pickCover: (kind, id) => {
     S.coverTarget = { kind, id };
     const el = document.getElementById('sf-cover-file');

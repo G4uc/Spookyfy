@@ -15,6 +15,8 @@ const S = {
   importing: new Map(), // link -> timeout deadline ms, running through .scripted awaiting a local match
   pendingImports: {}, // playlistId -> [{title, artist, album, art, link, dur, preview}] — real playlist tracks not
   // downloaded yet; see importPlaylistFromExport/UI.addWebToPlaylist in ui.js, checkImportsAgainstLibrary in search.js
+  playlistImportBatch: null, // {total, links:Set<link>, failed:[{name,error}], expanded} — see importPlaylistTracks/
+  // markBatchResolved in search.js; drives the persistent progress banner (banner.js) instead of easy-to-miss toasts
   q: '', activeGenres: [],
   accountOpen: false, albumsExpanded: true, playlistsExpanded: true,
   sidebarOpen: false, sidebarCollapsed: false, queueOpen: false, nowPlayingOpen: false,
