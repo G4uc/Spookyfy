@@ -23,6 +23,48 @@ async function importPlaylistTracks(tracks, opts) {
   if (opts.like) { saveLikedWeb(); render(); }
   toast(failed ? `Queued ${done - failed}/${list.length} for import (${failed} failed)` : `Queued ${list.length} track${list.length === 1 ? '' : 's'} — importing one at a time`);
 }
+// Matches a parsed export list (parsePlaylistExport in search.js) against the
+// real library with the same fuzzy title/artist matcher web search uses to
+// flag "already in your library", then creates a real Navidrome playlist from
+// whatever matched. This is the "create playlist" step of the Export
+// Metadata + Match to Your Library workflow (see CLAUDE.md) — the export
+// (Exportify) and tagging (Picard/beets) steps happen outside the app, since
+// a track has to actually be in your tagged library before Navidrome (and
+// this matcher) can find it at all.
+async function importPlaylistFromExport(name, rows) {
+  toast(`Matching ${rows.length} track${rows.length === 1 ? '' : 's'} against your library…`);
+  const matchedIds = [];
+  const unmatched = [];
+  for (const row of rows) {
+    let songs = [];
+    try {
+      const r = await sub('search3', { query: row.title, artistCount: 0, albumCount: 0, songCount: 10 });
+      songs = (r.searchResult3 && r.searchResult3.song) || [];
+    } catch (e) {}
+    const hit = findLocalMatch(songs, row.title, row.artist);
+    if (hit) matchedIds.push(hit.id);
+    else unmatched.push(row.artist ? `${row.artist} - ${row.title}` : row.title);
+  }
+  if (unmatched.length) console.log('Not found in your library:', unmatched);
+  if (!matchedIds.length) {
+    toast(`None of ${rows.length} tracks were found in your library yet`);
+    return;
+  }
+  try {
+    await sub('createPlaylist', { name });
+    await loadSidebar();
+    const created = S.playlists.find(p => p.name === name);
+    if (!created) { toast('Playlist created, but could not add tracks'); return; }
+    for (const id of matchedIds) {
+      await sub('updatePlaylist', { playlistId: created.id, songIdToAdd: id }).catch(() => {});
+    }
+    await loadSidebar();
+    toast(`Created "${name}" — ${matchedIds.length}/${rows.length} matched${unmatched.length ? ` (${unmatched.length} not found, see console)` : ''}`);
+    UI.openPlaylist(created);
+  } catch (e) {
+    toast('Could not create playlist');
+  }
+}
 const UI = {
   toggleSidebar: () => {
     if (isOverlay()) { S.sidebarOpen = !S.sidebarOpen; syncSidebar(); }
@@ -225,6 +267,32 @@ const UI = {
     loadView();
   },
   openNewPlaylist: (addIdx) => { S.menu = null; S.modal = { type: 'create', addIdx, public: false, tab: 'new' }; render(); const el = document.getElementById('sf-modal-input'); if (el) el.focus(); },
+  // Reads a chosen .csv/.json/.txt export file into the paste textarea (same
+  // box you could've typed/pasted into directly) and pre-fills the playlist
+  // name from the filename if it's still empty.
+  handleImportFile: (ev) => {
+    const file = ev.target.files && ev.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const ta = document.getElementById('sf-file-text');
+      if (ta) ta.value = reader.result;
+      const nameEl = document.getElementById('sf-file-name');
+      if (nameEl && !nameEl.value) nameEl.value = file.name.replace(/\.(csv|json|txt)$/i, '');
+    };
+    reader.readAsText(file);
+  },
+  importFromFile: () => {
+    const name = (document.getElementById('sf-file-name').value || '').trim();
+    const text = (document.getElementById('sf-file-text').value || '').trim();
+    if (!name) { toast('Playlist name is required'); return; }
+    if (!text) { toast('Paste or choose a file first'); return; }
+    const rows = parsePlaylistExport(text);
+    if (!rows.length) { toast('Could not find any tracks in that file'); return; }
+    S.modal = null;
+    render();
+    importPlaylistFromExport(name, rows);
+  },
   openRenamePlaylist: () => { S.menu = null; S.modal = { type: 'rename' }; render(); const el = document.getElementById('sf-modal-input'); if (el) el.focus(); },
   openDeletePlaylist: () => { S.menu = null; S.modal = { type: 'deletePl' }; render(); },
   togglePlaylistPublic: async () => {

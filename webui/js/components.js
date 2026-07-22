@@ -235,21 +235,43 @@ function modalHtml() {
       <div style="font-size:11.5px;color:oklch(55% 0.02 320);margin-bottom:14px">Turn one on to add it to your sidebar.</div>`
       : `<div style="font-size:13px;color:oklch(60% 0.02 320);padding:16px 2px 20px">No public playlists from other users yet.</div>`) +
       `<div style="display:flex;justify-content:flex-end"><button onclick="UI.closeModal()" style="background:transparent;border:1px solid oklch(35% 0.03 320);color:#fff;padding:9px 18px;border-radius:18px;font-weight:700;font-size:13px;cursor:pointer">Close</button></div>`;
-    // Spotify-playlist-import tab is disabled: as of Spotify's Feb 2026
-    // Developer Mode restrictions, the Playlist Details/Items endpoints 403
-    // for every playlist (not just private ones) under Client Credentials —
-    // confirmed empirically against multiple public playlist links. Actually
-    // importing one needs full Spotify user OAuth (login/consent/token
-    // storage), which is a real feature to build later, not a quick fix — see
-    // spotify-proxy/server.py's own /playlist endpoint and UI.importSpotify/
-    // UI.cloudDownloadPlaylist in ui.js, still in place and ready to re-wire
-    // once that lands.
-    const body = tab === 'existing' ? existingTabBody : newTabBody;
+    // Spotify-playlist-import tab (live API) is disabled: as of Spotify's
+    // Feb 2026 Developer Mode restrictions, the Playlist Details/Items
+    // endpoints 403 for every playlist (not just private ones) under Client
+    // Credentials — confirmed empirically against multiple public playlist
+    // links. Actually importing one live needs full Spotify user OAuth
+    // (login/consent/token storage), which is a real feature to build later,
+    // not a quick fix — see spotify-proxy/server.py's own /playlist endpoint
+    // and UI.importSpotify/UI.cloudDownloadPlaylist in ui.js, still in place
+    // and ready to re-wire once that lands.
+    //
+    // In the meantime, the "Import" tab below covers the "Export Metadata +
+    // Match to Your Library" workaround: paste/upload a playlist export
+    // (Exportify CSV, a JSON track list, or manual "Artist - Title" lines —
+    // see parsePlaylistExport in search.js) and it's matched against songs
+    // already in your tagged library (same fuzzy matcher web search uses),
+    // then a real playlist is created from whatever matched. It never talks
+    // to Spotify itself, so it isn't subject to the restriction above — but
+    // it only finds tracks that are already imported/tagged (Exportify for
+    // the export, Picard/beets for tagging — see CLAUDE.md).
+    const fileTabBody = `
+      <input id="sf-file-name" placeholder="Playlist name" style="${inputStyle}" />
+      <label style="display:block;text-align:center;background:transparent;border:1px dashed oklch(40% 0.04 330);color:oklch(75% 0.02 320);padding:9px 0;border-radius:10px;font-size:12.5px;font-weight:600;cursor:pointer;margin-bottom:10px">
+        Choose file (.csv / .json / .txt)
+        <input type="file" id="sf-file-input" accept=".csv,.json,.txt" style="display:none" onchange="UI.handleImportFile(event)">
+      </label>
+      <textarea id="sf-file-text" placeholder="...or paste an Exportify CSV, a JSON track list, or one &quot;Artist - Title&quot; per line" style="${inputStyle};height:90px;resize:vertical;font-family:inherit;font-size:12.5px"></textarea>
+      <div style="font-size:11.5px;color:oklch(58% 0.02 320);margin:2px 0 18px;line-height:1.5">Matches each track against your library by title/artist — tracks not tagged/imported yet won't be found. Export from <a href="https://exportify.net" target="_blank" rel="noopener" style="color:oklch(70% 0.15 330)">exportify.net</a>, tag with Picard/beets, then import here.</div>
+      <div style="display:flex;justify-content:flex-end;gap:10px">
+        <button onclick="UI.closeModal()" style="background:transparent;border:1px solid oklch(35% 0.03 320);color:#fff;padding:9px 18px;border-radius:18px;font-weight:700;font-size:13px;cursor:pointer">Cancel</button>
+        <button onclick="UI.importFromFile()" style="background:oklch(60% 0.2 340);border:none;color:#fff;padding:9px 18px;border-radius:18px;font-weight:700;font-size:13px;cursor:pointer">Import</button>
+      </div>`;
+    const body = tab === 'existing' ? existingTabBody : tab === 'file' ? fileTabBody : newTabBody;
     return `
     <div style="position:fixed;inset:0;z-index:70;background:rgba(0,0,0,0.5);display:flex;align-items:center;justify-content:center" onclick="UI.closeModal()">
       <div style="width:min(360px,90vw);background:oklch(20% 0.04 328 / 0.55);backdrop-filter:blur(28px) saturate(1.5);-webkit-backdrop-filter:blur(28px) saturate(1.5);border:1px solid oklch(50% 0.03 320 / 0.18);border-radius:14px;padding:22px;box-shadow:0 24px 70px rgba(0,0,0,0.6)" onclick="event.stopPropagation()">
         <div style="font-size:17px;font-weight:800;color:#fff;margin-bottom:14px">Playlists</div>
-        <div style="display:flex;border-bottom:1px solid oklch(28% 0.04 330);margin-bottom:16px">${tabBtn('new', 'New')}${tabBtn('existing', 'Existing')}</div>
+        <div style="display:flex;border-bottom:1px solid oklch(28% 0.04 330);margin-bottom:16px">${tabBtn('new', 'New')}${tabBtn('existing', 'Existing')}${tabBtn('file', 'Import')}</div>
         ${body}
       </div>
     </div>`;

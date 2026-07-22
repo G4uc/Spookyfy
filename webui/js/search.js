@@ -29,6 +29,69 @@ function findLocalMatch(libSongs, title, artist) {
   return libSongs.find(ls => normTrack(ls.title) === normTrack(title)
     && (normTrack(ls.artist).includes(normTrack(artist)) || normTrack(artist).includes(normTrack(ls.artist)))) || null;
 }
+
+/* ================= playlist-export import (file/paste -> matched playlist) ================= */
+// Minimal CSV line splitter — handles double-quoted fields (with embedded
+// commas and "" escaped quotes), which is all an Exportify-style export needs.
+function parseCsvLine(line) {
+  const out = []; let cur = ''; let inQ = false;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (inQ) {
+      if (c === '"') { if (line[i + 1] === '"') { cur += '"'; i++; } else inQ = false; }
+      else cur += c;
+    } else if (c === '"') inQ = true;
+    else if (c === ',') { out.push(cur); cur = ''; }
+    else cur += c;
+  }
+  out.push(cur);
+  return out;
+}
+// Parses a pasted/uploaded playlist export — an Exportify-style CSV, a plain
+// JSON array of track objects, or a manual "Artist - Title" per line — into
+// a flat {title, artist, album} list. Column/key names are matched loosely
+// (case-insensitive, common synonyms) since export tools vary their exact
+// headers, and this never talks to Spotify itself — it just reads whatever
+// text the user already exported/pasted, so it isn't subject to the
+// Client-Credentials playlist-read restriction (see the "Spotify integration
+// gotcha" in CLAUDE.md).
+function parsePlaylistExport(text) {
+  text = (text || '').trim();
+  if (!text) return [];
+  if (text[0] === '[') {
+    try {
+      const arr = JSON.parse(text);
+      if (Array.isArray(arr)) {
+        return arr.map(o => ({
+          title: o.title || o.name || o.track || o['Track Name'] || o.Title || '',
+          artist: o.artist || o.artists || o['Artist Name(s)'] || o['Artist Name'] || o.Artist || '',
+          album: o.album || o['Album Name'] || o.Album || '',
+        })).filter(r => r.title);
+      }
+    } catch (e) { /* not valid JSON — fall through to CSV/plain-text parsing */ }
+  }
+  const lines = text.split(/\r?\n/).filter(l => l.trim());
+  if (!lines.length) return [];
+  if (lines[0].includes(',')) {
+    const rows = lines.map(parseCsvLine);
+    const header = rows[0].map(h => h.trim().toLowerCase());
+    const findCol = (...names) => header.findIndex(h => names.includes(h));
+    const titleCol = findCol('track name', 'title', 'name', 'track');
+    const artistCol = findCol('artist name(s)', 'artist name', 'artist', 'artists');
+    const albumCol = findCol('album name', 'album');
+    if (titleCol >= 0) {
+      return rows.slice(1).map(r => ({
+        title: (r[titleCol] || '').trim(),
+        artist: (artistCol >= 0 ? r[artistCol] : '').trim(),
+        album: (albumCol >= 0 ? r[albumCol] : '').trim(),
+      })).filter(r => r.title);
+    }
+  }
+  return lines.map(l => {
+    const m = l.match(/^(.*?)\s[-–]\s(.*)$/);
+    return m ? { title: m[2].trim(), artist: m[1].trim(), album: '' } : { title: l.trim(), artist: '', album: '' };
+  }).filter(r => r.title);
+}
 async function webSearch() {
   const q = S.q.trim();
   if (!q) return;
