@@ -18,7 +18,8 @@ custom purple web frontend, fronted by nginx, exposed via Tailscale Funnel.
   `.env`. Editing this file alone doesn't change anything by itself.
 - `docker-compose.yml` — Navidrome (port from `settings.conf`, default 4533)
   + `spotify-proxy` (internal, port 8001) + `lastfm-proxy` (internal, port
-  8002) + nginx `spookyfi-ui` (port from `settings.conf`, default 4534)
+  8002) + `scripted-proxy` (internal, port 8003) + nginx `spookyfi-ui` (port
+  from `settings.conf`, default 4534)
 - `webui/` — the Spookyfi single-page app, no build step, no bundler:
   `index.html` (skeleton + `<link>`/`<script src>` tags only), `css/styles.css`,
   and `js/*.js` — classic scripts sharing one global scope (not ES modules),
@@ -33,10 +34,16 @@ custom purple web frontend, fronted by nginx, exposed via Tailscale Funnel.
   executes until `boot.js` runs at the end. Editing any single file needs no
   build step, same as the old one-file version — just reload the browser.
 - `nginx/spookyfi.conf` — serves the frontend at `/ui/`, proxies `/rest`, `/auth`,
-  `/app`, `/ext/spotify`, `/ext/deezer`, `/ext/lastfm` to the right place
+  `/app`, `/ext/spotify`, `/ext/deezer`, `/ext/lastfm`, `/ext/scripted` to the
+  right place
 - `spotify-proxy/server.py` — stdlib-only Spotify Client Credentials proxy (see
   README "Web search"). Committed (no secrets in it); reads
-  `SPOTIFY_CLIENT_ID`/`SPOTIFY_CLIENT_SECRET` from the environment.
+  `SPOTIFY_CLIENT_ID`/`SPOTIFY_CLIENT_SECRET` from the environment. Mostly a
+  raw pass-through, plus one convenience endpoint: `GET /playlist?id=<id|url|
+  uri>` fetches a **public** playlist's metadata + all track pages and returns
+  a flat normalized track list (same shape the webui's web-search rows use),
+  backing the "Import from Spotify" flow. Private playlists 404 — they'd need
+  Spotify user OAuth (a deliberately deferred, separate phase).
 - `lastfm-proxy/server.py` — stdlib-only Last.fm read-only catalog proxy
   (artist.getinfo etc.), reusing the same `LASTFM_APIKEY` Navidrome's own
   agent uses. Backs the "artist not in your library" profile page (bio,
@@ -44,7 +51,14 @@ custom purple web frontend, fronted by nginx, exposed via Tailscale Funnel.
 - `scripted-proxy/server.py` — stdlib-only proxy that runs a
   machine-specific track-import script against a Spotify track link +
   display name when a Spotify web-search result is added to Liked Songs
-  (`UI.likeWebSong` in `webui/js/ui.js`). Configured via `SCRIPTED_PATH` in
+  (`UI.likeWebSong` in `webui/js/ui.js`), or in bulk when a Spotify playlist's
+  "Like" / "Cloud Download" buttons import every track (`importTrack` /
+  `importPlaylistTracks` in `webui/js/ui.js`). Imports are **serialized** by a
+  single background worker (POST enqueues and returns 202 immediately, the
+  worker runs them one at a time via `subprocess.run`), so importing a whole
+  playlist never spawns a swarm of concurrent yt-dlp/ffmpeg jobs; a per-track
+  `SCRIPTED_TIMEOUT` (default 900s) keeps one stuck import from wedging the
+  queue. Configured via `SCRIPTED_PATH` in
   `settings.conf` — like `MUSIC_DIR`, the committed value is just this
   machine's current default, and needs editing per machine (Windows dev box
   vs the Pi each point at a different real script). OS-aware invocation,
@@ -79,7 +93,21 @@ remove songs, all via in-app UI), in-app radio-station management
 (create/edit/delete, admin-only), a song ⋯ context menu (favourite, queue,
 radio, share, download, add to playlist), a queue side panel, and a lyrics
 side panel (synced line-by-line when available via the lyrics plugin, plain
-text fallback, empty state otherwise). Autoplay keeps similar music playing
+text fallback, empty state otherwise). **Spotify playlist import**: the "+ New
+playlist" modal has a "Spotify" tab — paste a public playlist link and it
+opens as an in-app `spotifyPlaylist` view (the Spotify track list rendered
+with the same `webListHtml` rows as web search) via the proxy's `/playlist`
+endpoint. Every playlist page (local Navidrome *and* imported Spotify) carries
+three header buttons built by `playlistActionsHtml` (`webui/js/components.js`):
+**Like** favourites the playlist itself (client-side, since Subsonic has no
+playlist-star API — stored per-user in `sf-likedpl-<user>`, keyed `nd:<id>` /
+`sp:<id>`), and on a Spotify playlist additionally imports every track;
+**Cloud Download** runs the import script for every track one at a time
+(enabled only on Spotify playlists — local tracks are already in the library);
+**Download** is disabled for now (future: zip export on desktop, on-device
+save in the planned `.apk`). The like/heart control is one shared component
+(`heartBtnHtml`) used identically on song rows, the player bar, now-playing,
+and web/search rows. Autoplay keeps similar music playing
 when the queue ends; "Start radio" seeds a fresh queue from any song/album/
 artist. Album and playlist covers can be replaced with your own photo —
 upload, drag-to-pan/zoom-to-crop in a built-in tool (canvas-based, no
@@ -99,6 +127,22 @@ browsers' autoplay-block mean a refresh always resumes **paused**, cued at the
 saved position; in-app navigation between pages never touches `<audio>` at
 all (it's a single persistent element across the whole SPA), so music only
 ever stops on an actual browser reload, never just by switching views.
+
+Rendering internals (matters when editing `render.js`): the app re-renders by
+reassigning `app.innerHTML`, so a few things are deliberately kept *out* of
+that path to stay stable/responsive. (1) The blurred page background lives in
+a fixed `#sf-bg` element in `index.html` (styled in `css/styles.css`), never
+inside `app` — rebuilding it every render caused a visible "flash". (2) The
+main content scroller has `id="sf-scroll"`; `render()` captures and restores
+its `scrollTop`, so in-place actions (favourite, open a menu, toggle a panel)
+don't jump you to the top — only real navigations reset it, via `S.resetScroll`
+set in `go()`/`back()`. (3) The player bar has two updaters: `updatePlayerBar()`
+rebuilds it fully (call on track/play-state/toggle changes only) while
+`tickPlayerBar()` updates just the progress/time/play-icon by id — the
+`timeupdate` handler (~4×/sec) uses the latter, so the play/pause button node
+never churns and clicks on it can't be dropped mid-rebuild. Typing in search
+also skips the per-keystroke full render (only re-renders when *entering* the
+search view; the debounced `doSearch` renders results).
 
 ## Recommendation/plugin dependencies (see README "Recommendations")
 These are server-side, not code changes here — the frontend already calls

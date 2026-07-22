@@ -27,25 +27,48 @@ proxy scripts in this repo (spotify-proxy/server.py, lastfm-proxy/server.py).
 import json
 import os
 import platform
+import queue
 import subprocess
+import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 SCRIPTED_PATH = os.environ.get("SCRIPTED_PATH", "")
 PORT = int(os.environ.get("PORT", "8003"))
+# Per-track hard cap so one stuck import can't wedge the whole serial queue.
+SCRIPTED_TIMEOUT = int(os.environ.get("SCRIPTED_TIMEOUT", "900"))
+
+# Imports run through a single background worker so they execute strictly one
+# at a time, no matter how fast requests arrive. The webui's "Like all" /
+# "Cloud Download all" buttons enqueue a whole playlist at once, and even a
+# single Pi shouldn't try to run dozens of yt-dlp/ffmpeg jobs concurrently —
+# the POST just enqueues and returns immediately, the worker drains the queue.
+_import_q = queue.Queue()
+
+
+def _import_worker():
+    while True:
+        link, name = _import_q.get()
+        try:
+            # Run from the script's own directory, not this proxy's — a script
+            # that assumes it's launched "cd'd into its own folder" (relative
+            # paths for its own config/output) misbehaves under a different cwd.
+            workdir = os.path.dirname(SCRIPTED_PATH) or None
+            if platform.system() == "Windows":
+                cmd = ["powershell", "-ExecutionPolicy", "Bypass", "-File", SCRIPTED_PATH, "-dlink", link, "-dname", name]
+            else:
+                cmd = [SCRIPTED_PATH, "-dlink", link, "-dname", name]
+            subprocess.run(cmd, cwd=workdir, timeout=SCRIPTED_TIMEOUT)  # wait → next only after this finishes
+        except Exception:
+            pass  # a failed/slow import must not stall the rest of the queue
+        finally:
+            _import_q.task_done()
+
+
+threading.Thread(target=_import_worker, daemon=True).start()
 
 
 def run_scripted(link, name):
-    # Run from the script's own directory, not this proxy's — a script that
-    # assumes it's launched "from cmd, cd'd into its own folder" (relative
-    # paths for its own config/output) will silently misbehave if launched
-    # with a different cwd, same class of bug seen earlier in this project
-    # with a test fixture that wrote its output relative to the wrong cwd.
-    workdir = os.path.dirname(SCRIPTED_PATH) or None
-    if platform.system() == "Windows":
-        cmd = ["powershell", "-ExecutionPolicy", "Bypass", "-File", SCRIPTED_PATH, "-dlink", link, "-dname", name]
-    else:
-        cmd = [SCRIPTED_PATH, "-dlink", link, "-dname", name]
-    subprocess.Popen(cmd, cwd=workdir)
+    _import_q.put((link, name))
 
 
 class Handler(BaseHTTPRequestHandler):

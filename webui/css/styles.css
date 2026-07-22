@@ -1,4 +1,18 @@
   body { margin: 0; background: oklch(8% 0.02 320); }
+  /* Persistent app background, painted once and never rebuilt. Previously this
+     blurred gradient lived inside app.innerHTML and was destroyed/repainted on
+     every render() — the reflow of that heavy blurred layer read as a "flash".
+     Lifting it to a fixed sibling behind #app removes that flash entirely. */
+  #sf-bg {
+    position: fixed; inset: 0; z-index: -1; pointer-events: none;
+    background:
+      radial-gradient(ellipse 620px 520px at 8% 15%, oklch(26% 0.13 345), transparent 60%),
+      radial-gradient(ellipse 700px 600px at 92% 8%, oklch(20% 0.12 300), transparent 62%),
+      radial-gradient(ellipse 750px 650px at 65% 85%, oklch(7% 0.02 320), transparent 68%),
+      radial-gradient(ellipse 600px 500px at 25% 90%, oklch(18% 0.1 335), transparent 65%),
+      oklch(6% 0.015 320);
+    filter: blur(50px) saturate(1.15);
+  }
   * { box-sizing: border-box; font-family: -apple-system, 'Helvetica Neue', Helvetica, Arial, sans-serif; }
   * { scrollbar-color: oklch(60% 0.2 340) transparent; scrollbar-width: thin; }
   ::-webkit-scrollbar { width: 10px; height: 10px; }
@@ -40,7 +54,14 @@
   .ctxrow:hover { background:oklch(30% 0.12 340 / 0.5); }
   .chip { border-radius:16px;padding:6px 14px;font-size:12.5px;cursor:pointer;font-weight:600;border:1px solid oklch(35% 0.03 320);background:transparent;color:oklch(75% 0.02 320); }
   .chip.on { background:oklch(55% 0.18 340);border-color:oklch(55% 0.18 340);color:#fff; }
-  .iconbtn { background:none;border:none;color:oklch(80% 0.02 320);cursor:pointer;padding:8px;display:flex; }
+  .iconbtn { background:none;border:none;color:oklch(80% 0.02 320);cursor:pointer;padding:8px;display:flex;transition:transform .1s ease, color .15s ease; }
+  /* Instant press feedback on every icon control, so a tap feels acknowledged
+     the moment it lands — even before the state update re-renders. */
+  .iconbtn:hover { color:#fff; }
+  .iconbtn:active { transform:scale(0.86); }
+  .bigplay:active { transform:scale(0.95); }
+  .chip { transition:transform .1s ease, background-color .15s ease, border-color .15s ease; }
+  .chip:active { transform:scale(0.95); }
   .shelf { display:flex;gap:18px;overflow-x:auto;padding:4px 2px 14px; }
   .qgrid { display:grid;grid-template-columns:repeat(auto-fill, minmax(220px, 1fr));gap:10px;padding:2px 2px 14px; }
   .qtile { display:flex;align-items:center;gap:12px;background:oklch(22% 0.03 325 / 0.55);border-radius:6px;overflow:hidden;cursor:pointer;transition:background-color .15s; }

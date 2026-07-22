@@ -3,8 +3,15 @@
 Fetches and caches a Client Credentials access token, then forwards any
 request path+query straight through to api.spotify.com with that token
 attached. This only ever exposes Spotify's public catalog (search, artists,
-albums, tracks) — Client Credentials has no user login and no access to
-anyone's Spotify account, playlists, or playback.
+albums, tracks, and *public* playlists) — Client Credentials has no user
+login and no access to anyone's private account data or playback.
+
+Besides the raw pass-through it serves one convenience endpoint:
+  GET /playlist?id=<id|url|uri>
+    → fetches a public playlist's metadata + all track pages and returns a
+      flat normalized track list ({name, tracks:[{title,artist,album,art,
+      link,dur,...}]}) matching the shape the webui's web-search rows use.
+      Private playlists answer 404 (they'd need Spotify user OAuth).
 
 Configure via SPOTIFY_CLIENT_ID / SPOTIFY_CLIENT_SECRET env vars (see the
 git-ignored .env file next to docker-compose.yml). If they're unset, every
@@ -92,6 +99,20 @@ def get_token(force=False):
         return _token["value"]
 
 
+def extract_playlist_id(raw):
+    """Accept a bare id, an open.spotify.com/playlist/<id> URL, or a
+    spotify:playlist:<id> URI and return just the id (or None)."""
+    raw = (raw or "").strip()
+    if not raw:
+        return None
+    m = re.search(r"playlist[/:]([A-Za-z0-9]+)", raw)
+    if m:
+        return m.group(1)
+    if re.fullmatch(r"[A-Za-z0-9]+", raw):
+        return raw
+    return None
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -117,6 +138,93 @@ class Handler(BaseHTTPRequestHandler):
         with urllib.request.urlopen(req, timeout=15) as resp:
             return resp.status, resp.read(), resp.headers.get("Content-Type", "application/json")
 
+    def _api_json(self, api_path):
+        """GET api.spotify.com/v1/<api_path> as parsed JSON, refreshing the
+        token once on a 401."""
+        target = API_BASE + api_path.lstrip("/")
+
+        def hit(token):
+            req = urllib.request.Request(target, headers={"Authorization": f"Bearer {token}"})
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                return json.loads(resp.read())
+
+        try:
+            return hit(get_token())
+        except urllib.error.HTTPError as e:
+            if e.code == 401:
+                return hit(get_token(force=True))
+            raise
+
+    def _passthru_error(self, e):
+        # forward Spotify's own status/body (bad id, private playlist, etc.)
+        # so it's visible in the browser network tab, not a blind 502
+        body = e.read()
+        self.send_response(e.code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _playlist(self, pid):
+        """Fetch a public playlist's metadata + all track pages, and return a
+        flat normalized track list in the same shape the webui's web-search
+        rows already use — so the frontend can render it with webListHtml and
+        run the import script per track. Public playlists only (Client
+        Credentials has no user scope); private ones answer 404 from Spotify."""
+        meta_q = urllib.parse.urlencode({"fields": "id,name,owner(display_name),images,tracks(total)"})
+        try:
+            meta = self._api_json(f"playlists/{pid}?{meta_q}")
+        except urllib.error.HTTPError as e:
+            return self._passthru_error(e)
+        except Exception:
+            return self._json(502, {"error": "Spotify request failed"})
+
+        tracks = []
+        offset = 0
+        while True:
+            page_q = urllib.parse.urlencode({
+                "offset": offset, "limit": 100,
+                "fields": "items(track(name,duration_ms,external_urls,artists(name,external_urls),album(name,images))),next",
+            })
+            try:
+                page = self._api_json(f"playlists/{pid}/tracks?{page_q}")
+            except urllib.error.HTTPError as e:
+                if offset == 0:
+                    return self._passthru_error(e)
+                break  # partial page failure — return what we have
+            except Exception:
+                break
+            for it in (page.get("items") or []):
+                t = it.get("track") or {}
+                if not t.get("name"):
+                    continue  # skip removed/unavailable/local-file entries
+                arts = t.get("artists") or []
+                imgs = ((t.get("album") or {}).get("images")) or []
+                tracks.append({
+                    "src": "Spotify",
+                    "title": t.get("name"),
+                    "artist": arts[0]["name"] if arts else "",
+                    "artistLink": ((arts[0].get("external_urls") or {}).get("spotify")) if arts else None,
+                    "album": (t.get("album") or {}).get("name"),
+                    "art": imgs[0]["url"] if imgs else None,
+                    "link": (t.get("external_urls") or {}).get("spotify"),
+                    "dur": round((t.get("duration_ms") or 0) / 1000),
+                })
+            if not page.get("next"):
+                break
+            offset += 100
+            if offset > 5000:
+                break  # safety cap for pathologically large playlists
+
+        return self._json(200, {
+            "id": pid,
+            "name": meta.get("name") or "Spotify playlist",
+            "owner": (meta.get("owner") or {}).get("display_name"),
+            "image": ((meta.get("images") or [{}])[0].get("url")) if meta.get("images") else None,
+            "total": (meta.get("tracks") or {}).get("total"),
+            "tracks": tracks,
+        })
+
     def do_GET(self):
         # YouTube exact-video resolver — independent of Spotify config.
         if self.path.startswith("/__yt"):
@@ -128,6 +236,15 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(404, {"error": "no video found"})
         if not CLIENT_ID or not CLIENT_SECRET:
             return self._json(503, {"error": "Spotify not configured (missing SPOTIFY_CLIENT_ID/SECRET)"})
+        # Convenience endpoint (not a raw Spotify path): fetch + normalize a
+        # whole public playlist so the frontend gets one flat track list.
+        parsed = urllib.parse.urlparse(self.path)
+        if parsed.path == "/playlist":
+            qs = urllib.parse.parse_qs(parsed.query)
+            pid = extract_playlist_id((qs.get("id") or [""])[0])
+            if not pid:
+                return self._json(400, {"error": "missing or invalid playlist id/url"})
+            return self._playlist(pid)
         try:
             token = get_token()
         except Exception:

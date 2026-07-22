@@ -80,6 +80,20 @@ function saveLikedWeb() {
   try { localStorage.setItem('sf-likedweb-' + S.auth.u, JSON.stringify(S.likedWeb)); } catch (e) {}
 }
 
+/* ================= liked playlists (per-user, persisted) ================= */
+// Subsonic has no "star a playlist" API, so the ♥ on a playlist page is a
+// purely client-side favourite, same storage style as liked web songs. Keyed
+// by 'nd:<id>' for a local Navidrome playlist or 'sp:<id>' for an imported
+// Spotify one, so the two id spaces never collide.
+function loadLikedPlaylists() {
+  if (!S.auth) return new Set();
+  try { return new Set(JSON.parse(localStorage.getItem('sf-likedpl-' + S.auth.u)) || []); } catch (e) { return new Set(); }
+}
+function saveLikedPlaylists(set) {
+  if (!S.auth) return;
+  try { localStorage.setItem('sf-likedpl-' + S.auth.u, JSON.stringify([...set])); } catch (e) {}
+}
+
 /* ================= shown public playlists (per-user, persisted) ================= */
 function loadShownPublicIds() {
   if (!S.auth) return new Set();
@@ -94,7 +108,7 @@ function saveShownPublicIds(ids) {
 // Lets a refresh land you back where you were instead of always on Home.
 // Search is deliberately never persisted — it's a transient overlay, not a
 // place you'd want to reopen to an empty box.
-const VIEW_KINDS = ['home', 'albums', 'album', 'artists', 'artist', 'webartist', 'liked', 'radios', 'shares', 'playlist'];
+const VIEW_KINDS = ['home', 'albums', 'album', 'artists', 'artist', 'webartist', 'liked', 'radios', 'shares', 'playlist', 'spotifyPlaylist'];
 function saveViewState() {
   if (!S.auth) return;
   let view = S.view;

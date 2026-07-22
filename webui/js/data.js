@@ -87,6 +87,21 @@ async function loadView() {
     } else if (v.kind === 'playlist') {
       const r = await sub('getPlaylist', { id: v.playlist.id });
       S.items = (r.playlist && r.playlist.entry) || [];
+    } else if (v.kind === 'spotifyPlaylist') {
+      S.spotifyPl = null; // show the loading state until the fetch resolves
+      try {
+        const resp = await fetch('/ext/spotify/playlist?' + new URLSearchParams({ id: v.spid }));
+        if (!resp.ok) {
+          S.spotifyPl = { error: resp.status };
+        } else {
+          const r = await resp.json();
+          const tracks = (r.tracks || []).filter(t => t.link); // need a Spotify link to import
+          tracks.forEach(t => { t.liked = S.likedWeb.some(w => w.link === t.link); });
+          S.spotifyPl = { id: r.id, name: r.name, owner: r.owner, image: r.image, total: r.total, tracks };
+        }
+      } catch (e) {
+        S.spotifyPl = { error: 0 }; // network/proxy unreachable — show the error state, not an endless spinner
+      }
     }
   } catch (e) { console.warn('loadView', e); }
   render();
@@ -97,6 +112,7 @@ function go(view) {
   if (viewStack.length > 30) viewStack.shift();
   S.view = view; S.q = ''; S.searchRes = null; S.sidebarOpen = false; S.accountOpen = false;
   S.menu = null; S.modal = null; S.bioExpanded = false;
+  S.resetScroll = true; // a real navigation should land at the top of the new view
   saveViewState();
   render(); loadView();
 }

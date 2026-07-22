@@ -1,5 +1,28 @@
 "use strict";
 /* ================= UI actions ================= */
+// Fire the import script for every Spotify-linked track in a list, one at a
+// time (awaited in order; the scripted-proxy also serializes server-side, so
+// a whole playlist never spawns a swarm of concurrent downloads). With
+// {like:true} each track is also added to the client-side Liked Songs list —
+// this is what the playlist "Like" and "Cloud Download" buttons call.
+async function importPlaylistTracks(tracks, opts) {
+  opts = opts || {};
+  const list = (tracks || []).filter(t => t && t.link && t.src === 'Spotify');
+  if (!list.length) { toast('No importable Spotify tracks here'); return; }
+  let done = 0, failed = 0;
+  for (const t of list) {
+    const name = (t.artist ? t.artist + ' - ' : '') + (t.title || 'track');
+    if (opts.like && !S.likedWeb.some(w => w.link === t.link)) {
+      S.likedWeb.unshift({ link: t.link, title: t.title, artist: t.artist, album: t.album, art: t.art, dur: t.dur, src: t.src, artistLink: t.artistLink, preview: t.preview });
+      t.liked = true;
+    }
+    try { const r = await importTrack(t.link, name); if (!r.ok) failed++; } catch (e) { failed++; }
+    done++;
+    toast(`Importing ${done}/${list.length}…`);
+  }
+  if (opts.like) { saveLikedWeb(); render(); }
+  toast(failed ? `Queued ${done - failed}/${list.length} for import (${failed} failed)` : `Queued ${list.length} track${list.length === 1 ? '' : 's'} — importing one at a time`);
+}
 const UI = {
   toggleSidebar: () => {
     if (isOverlay()) { S.sidebarOpen = !S.sidebarOpen; syncSidebar(); }
@@ -272,6 +295,7 @@ const UI = {
   back: () => {
     if (!viewStack.length) return;
     S.view = viewStack.pop(); S.q = ''; S.searchRes = null; S.accountOpen = false;
+    S.resetScroll = true;
     saveViewState();
     render(); loadView();
   },
@@ -279,10 +303,15 @@ const UI = {
     S.q = q;
     const el = document.getElementById('sf-search'); const pos = el ? el.selectionStart : 0;
     if (q.trim()) {
-      if (S.view.kind !== 'search') { S.searchReturn = S.view; S.view = { kind: 'search', nav: null }; }
+      // Only re-render when *entering* the search view (first character). While
+      // typing further, the native <input> already reflects the new text and
+      // the debounced doSearch() will render results in 250ms — a full render()
+      // per keystroke just churns the DOM and fights the caret for no benefit.
+      const wasSearch = S.view.kind === 'search';
+      if (!wasSearch) { S.searchReturn = S.view; S.view = { kind: 'search', nav: null }; }
       clearTimeout(searchTimer);
       searchTimer = setTimeout(doSearch, 250);
-      render();
+      if (!wasSearch) render();
     } else {
       // stay on the search view when the box is cleared — it shows recent searches
       S.searchRes = null; S.webRes = null; S.dzExtra = []; S.dzShown = false;
@@ -339,14 +368,33 @@ const UI = {
     S.justLikedWeb = null; // one-shot pop animation — don't replay on later unrelated renders
     if (s.liked && s.src === 'Spotify' && s.link) {
       const name = (s.artist ? s.artist + ' - ' : '') + (s.title || 'track');
-      fetch('/ext/scripted/download', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ link: s.link, name }),
-      }).then((r) => {
+      importTrack(s.link, name).then((r) => {
         if (!r.ok) toast('Import failed to start');
       }).catch(() => toast('Import failed to start'));
     }
+  },
+  importSpotify: () => {
+    const el = document.getElementById('sf-spotify-url');
+    const raw = (el && el.value || '').trim();
+    if (!raw) return;
+    S.modal = null;
+    go({ kind: 'spotifyPlaylist', nav: null, spid: raw });
+  },
+  likePlaylist: async () => {
+    const v = S.view;
+    const isSpotify = v.kind === 'spotifyPlaylist';
+    const key = isSpotify ? 'sp:' + ((S.spotifyPl && S.spotifyPl.id) || v.spid) : 'nd:' + v.playlist.id;
+    const set = loadLikedPlaylists();
+    const nowLiked = !set.has(key);
+    if (nowLiked) set.add(key); else set.delete(key);
+    saveLikedPlaylists(set);
+    render();
+    // Liking a Spotify playlist also pulls every track into your library.
+    if (isSpotify && nowLiked && S.spotifyPl) await importPlaylistTracks(S.spotifyPl.tracks, { like: true });
+  },
+  cloudDownloadPlaylist: async () => {
+    if (S.view.kind !== 'spotifyPlaylist' || !S.spotifyPl) return;
+    await importPlaylistTracks(S.spotifyPl.tracks, { like: false });
   },
   unlikeWebAt: (i) => {
     const w = (S.likedWeb || [])[i];

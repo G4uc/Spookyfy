@@ -62,7 +62,7 @@ function songRowHtml(s, i, opts) {
         <div style="font-size:14px;font-weight:600;color:${isCur ? 'oklch(75% 0.18 340)' : '#fff'};overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(s.title)}</div>
         <div style="font-size:12.5px;color:oklch(65% 0.02 320);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(s.artist)}${opts.showAlbum && s.album ? ' · ' + esc(s.album) : ''}</div>
       </div>
-      <svg class="rowheart ${fav ? 'on' : ''}" width="16" height="16" viewBox="0 0 24 24" fill="${fav ? 'oklch(62% 0.2 340)' : 'none'}" stroke="oklch(75% 0.02 320)" stroke-width="1.6" style="cursor:pointer;flex-shrink:0" onclick='UI.favSong(${jsArg(s.id)}, event)'><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.6l-1-1a5.5 5.5 0 0 0-7.8 7.8l1 1L12 21l7.8-7.6 1-1a5.5 5.5 0 0 0 0-7.8z"></path></svg>
+      ${heartBtnHtml(fav, `UI.favSong(${jsArg(s.id)})`, { size: 16, rowHover: true })}
       <div style="font-size:12.5px;color:oklch(60% 0.02 320);flex-shrink:0;width:38px;text-align:right">${fmt(s.duration)}</div>
       <button class="iconbtn rowmenu" style="padding:4px;flex-shrink:0" aria-label="More" onclick="UI.songMenu(${i}, event)">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.7"></circle><circle cx="12" cy="12" r="1.7"></circle><circle cx="19" cy="12" r="1.7"></circle></svg>
@@ -229,12 +229,20 @@ function modalHtml() {
       <div style="font-size:11.5px;color:oklch(55% 0.02 320);margin-bottom:14px">Turn one on to add it to your sidebar.</div>`
       : `<div style="font-size:13px;color:oklch(60% 0.02 320);padding:16px 2px 20px">No public playlists from other users yet.</div>`) +
       `<div style="display:flex;justify-content:flex-end"><button onclick="UI.closeModal()" style="background:transparent;border:1px solid oklch(35% 0.03 320);color:#fff;padding:9px 18px;border-radius:18px;font-weight:700;font-size:13px;cursor:pointer">Close</button></div>`;
+    const spotifyTabBody = `
+      <input id="sf-spotify-url" placeholder="Paste a public Spotify playlist link" onkeydown="if(event.key==='Enter')UI.importSpotify()" style="${inputStyle}" />
+      <div style="font-size:11.5px;color:oklch(58% 0.02 320);margin:2px 0 18px;line-height:1.5">Opens the playlist here so you can import its tracks. Public playlists only — private ones need Spotify login (coming later).</div>
+      <div style="display:flex;justify-content:flex-end;gap:10px">
+        <button onclick="UI.closeModal()" style="background:transparent;border:1px solid oklch(35% 0.03 320);color:#fff;padding:9px 18px;border-radius:18px;font-weight:700;font-size:13px;cursor:pointer">Cancel</button>
+        <button onclick="UI.importSpotify()" style="background:oklch(60% 0.2 340);border:none;color:#fff;padding:9px 18px;border-radius:18px;font-weight:700;font-size:13px;cursor:pointer">Import</button>
+      </div>`;
+    const body = tab === 'existing' ? existingTabBody : tab === 'spotify' ? spotifyTabBody : newTabBody;
     return `
     <div style="position:fixed;inset:0;z-index:70;background:rgba(0,0,0,0.5);display:flex;align-items:center;justify-content:center" onclick="UI.closeModal()">
       <div style="width:min(360px,90vw);background:oklch(20% 0.04 328 / 0.55);backdrop-filter:blur(28px) saturate(1.5);-webkit-backdrop-filter:blur(28px) saturate(1.5);border:1px solid oklch(50% 0.03 320 / 0.18);border-radius:14px;padding:22px;box-shadow:0 24px 70px rgba(0,0,0,0.6)" onclick="event.stopPropagation()">
         <div style="font-size:17px;font-weight:800;color:#fff;margin-bottom:14px">Playlists</div>
-        <div style="display:flex;border-bottom:1px solid oklch(28% 0.04 330);margin-bottom:16px">${tabBtn('new', 'New')}${tabBtn('existing', 'Existing')}</div>
-        ${tab === 'new' ? newTabBody : existingTabBody}
+        <div style="display:flex;border-bottom:1px solid oklch(28% 0.04 330);margin-bottom:16px">${tabBtn('new', 'New')}${tabBtn('existing', 'Existing')}${tabBtn('spotify', 'Spotify')}</div>
+        ${body}
       </div>
     </div>`;
   }
@@ -316,17 +324,55 @@ function webSpIconHtml(s) {
             <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 1a11 11 0 1 0 0 22 11 11 0 0 0 0-22zm5 15.9c-.2.3-.6.4-.9.2-2.5-1.5-5.7-1.9-9.4-1-.4.1-.7-.1-.8-.5-.1-.4.1-.7.5-.8 4.1-.9 7.6-.5 10.4 1.2.3.2.4.6.2.9zm1.3-3c-.2.4-.7.5-1.1.3-2.9-1.8-7.3-2.3-10.7-1.2-.4.1-.9-.1-1-.5-.1-.4.1-.9.5-1 3.9-1.2 8.8-.6 12.1 1.4.4.2.5.7.2 1zm.1-3.1C15 8.8 9.3 8.6 6 9.6c-.5.2-1-.1-1.2-.6-.2-.5.1-1 .6-1.2 3.8-1.1 10.1-.9 14 1.4.5.3.6.9.3 1.4-.2.4-.9.6-1.3.3z"></path></svg>
           </a>`;
 }
-// Shared heart used on both search-result rows and the Liked Songs page's
-// "from the web" section. Liked hearts drop the outline stroke (a solid
-// pink heart reads cleaner than pink-fill-plus-grey-outline), and whichever
-// heart was just clicked gets a one-shot pop animation (S.justLikedWeb is
-// cleared right after the render that consumes it, so it never replays on
-// an unrelated re-render).
-function webHeartIconHtml(s, onClick, title) {
-  const justPopped = S.justLikedWeb && s.link === S.justLikedWeb;
-  return `<span class="heart-btn${justPopped ? ' pop' : ''}" title="${esc(title)}" onclick='event.stopPropagation();${onClick}' style="display:flex;flex-shrink:0;padding:4px;cursor:pointer">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="${s.liked ? 'oklch(62% 0.2 340)' : 'none'}" stroke="${s.liked ? 'oklch(62% 0.2 340)' : 'oklch(75% 0.02 320)'}" stroke-width="1.8"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.6l-1-1a5.5 5.5 0 0 0-7.8 7.8l1 1L12 21l7.8-7.6 1-1a5.5 5.5 0 0 0 0-7.8z"></path></svg>
+// One heart button used everywhere — library song rows, the player bar, the
+// full-screen now-playing view, and web/search rows — so the like control
+// looks and animates identically across the whole app (the search-page style
+// the user asked to standardize on). Filled = solid pink (no grey outline);
+// hover scales, click pops. Options:
+//   size     px (default 15)
+//   pop      true → one-shot heartPop animation (just-clicked feedback)
+//   rowHover true → adds .rowheart so .songrow CSS hides it until row hover
+//            (stays visible once filled via .rowheart.on)
+//   title    tooltip
+// onClick is the JS to run; event.stopPropagation() is always prepended.
+function heartBtnHtml(filled, onClick, opts) {
+  opts = opts || {};
+  const size = opts.size || 15;
+  const title = opts.title || (filled ? 'Remove from Liked Songs' : 'Add to Liked Songs');
+  const cls = 'heart-btn' + (opts.pop ? ' pop' : '') + (opts.rowHover ? ' rowheart' : '') + (filled ? ' on' : '');
+  return `<span class="${cls}" title="${esc(title)}" onclick='event.stopPropagation();${onClick}' style="display:flex;flex-shrink:0;padding:4px;cursor:pointer">
+            <svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="${filled ? 'oklch(62% 0.2 340)' : 'none'}" stroke="${filled ? 'oklch(62% 0.2 340)' : 'oklch(75% 0.02 320)'}" stroke-width="1.8"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.6l-1-1a5.5 5.5 0 0 0-7.8 7.8l1 1L12 21l7.8-7.6 1-1a5.5 5.5 0 0 0 0-7.8z"></path></svg>
           </span>`;
+}
+// The three playlist action buttons, shown on both local Navidrome playlists
+// and imported Spotify playlists. Semantics differ by kind:
+//   Like          — favourites the playlist itself (client-side, no Subsonic
+//                   playlist-star API exists). On a Spotify playlist it ALSO
+//                   kicks off the sequential import of every track.
+//   Cloud Download — runs the import script for every track, one at a time.
+//                   Only meaningful for Spotify playlists (local playlist
+//                   tracks are already in the library), so it's disabled on
+//                   local ones.
+//   Download       — export a zip (desktop) / save on-device (future .apk).
+//                   Disabled everywhere for now.
+function playlistActionsHtml(kind, likedKey) {
+  const liked = loadLikedPlaylists().has(likedKey);
+  const isSpotify = kind === 'spotifyPlaylist';
+  const heartIcon = `<svg width="15" height="15" viewBox="0 0 24 24" fill="${liked ? 'oklch(62% 0.2 340)' : 'none'}" stroke="${liked ? 'oklch(62% 0.2 340)' : 'currentColor'}" stroke-width="1.8"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.6l-1-1a5.5 5.5 0 0 0-7.8 7.8l1 1L12 21l7.8-7.6 1-1a5.5 5.5 0 0 0 0-7.8z"></path></svg>`;
+  const cloudIcon = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 18a4 4 0 0 1-.5-7.97A5 5 0 0 1 16 9a3.5 3.5 0 0 1 1 6.86"></path><polyline points="9 14 12 17 15 14"></polyline><line x1="12" y1="10.5" x2="12" y2="17"></line></svg>`;
+  const dlIcon = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>`;
+  const btn = (label, icon, onClick, enabled, title) => `<button title="${esc(title || label)}"${enabled ? '' : ' disabled'} ${enabled ? `onclick='${onClick}'` : ''} style="display:flex;align-items:center;gap:7px;background:transparent;border:1px solid oklch(35% 0.03 320 / ${enabled ? '1' : '0.5'});color:${enabled ? 'oklch(88% 0.02 320)' : 'oklch(48% 0.02 320)'};padding:8px 15px;border-radius:18px;font-weight:700;font-size:12.5px;${enabled ? 'cursor:pointer' : 'cursor:default;opacity:.55;pointer-events:none'}">${icon}${label}</button>`;
+  return `<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:2px 0 4px">
+      ${btn(liked ? 'Liked' : 'Like', heartIcon, 'UI.likePlaylist()', true, liked ? 'Unlike this playlist' : (isSpotify ? 'Like + import every track' : 'Like this playlist'))}
+      ${btn('Cloud Download', cloudIcon, 'UI.cloudDownloadPlaylist()', isSpotify, isSpotify ? 'Import every track into your library, one at a time' : 'These tracks are already in your library')}
+      ${btn('Download', dlIcon, '', false, 'Coming soon — export a zip / save on-device')}
+    </div>`;
+}
+// Web/search-row heart — delegates to the shared button, adding the just-liked
+// pop feedback (S.justLikedWeb is cleared right after the render that consumes
+// it, so it never replays on an unrelated re-render).
+function webHeartIconHtml(s, onClick, title) {
+  return heartBtnHtml(!!s.liked, onClick, { pop: S.justLikedWeb && s.link === S.justLikedWeb, title });
 }
 
 function webArtistBitHtml(s) {

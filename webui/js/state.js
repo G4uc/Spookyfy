@@ -9,6 +9,7 @@ const S = {
   detail: null,        // album page: {info, songs}
   artistDetail: null,  // artist page: {artist, topSongs, albums}
   webArtistDetail: null, // external (non-library) artist page: {name, image, bio, similar, spotifyLink}
+  spotifyPl: null,     // imported Spotify playlist view: {id, name, owner, image, total, tracks[]} or {error}
   searchRes: null, searchReturn: null, webRes: null, webLoading: false, dzExtra: [], dzShown: false, spotifyStatus: 'ok',
   likedWeb: [], justLikedWeb: null, // web-search "Liked Songs" (persisted client-side, not real library songs)
   q: '', activeGenres: [],
@@ -23,6 +24,7 @@ const S = {
   favSongIds: new Set(), favAlbumIds: new Set(), scrobbled: false,
   ytResolving: null,
   covers: {}, coverTarget: null, cropState: null,
+  resetScroll: false, // set by go()/back() so a real navigation starts at the top; in-place re-renders keep scroll
 };
 const NAV_MAIN = [
   { id:'home', label:'Home' },

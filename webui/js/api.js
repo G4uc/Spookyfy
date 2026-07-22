@@ -37,3 +37,13 @@ function triggerDownload(url, name) {
   const a = document.createElement('a'); a.href = url; if (name) a.download = name; a.target = '_blank';
   document.body.appendChild(a); a.click(); a.remove();
 }
+// Fire the machine-configured track-import script for one track (Spotify link +
+// display name). Server-side the scripted-proxy queues these and runs them one
+// at a time; returns the fetch promise so callers can await for sequencing.
+function importTrack(link, name) {
+  return fetch('/ext/scripted/download', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ link, name }),
+  });
+}

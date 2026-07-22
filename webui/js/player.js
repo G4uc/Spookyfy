@@ -10,7 +10,7 @@ audio.addEventListener('timeupdate', () => {
     const cur = S.queue[S.qi];
     if (cur && cur.id) fetch(subUrl('scrobble', { id: cur.id, submission: 'true' })).catch(() => {});
   }
-  updatePlayerBar();
+  tickPlayerBar();
   updateLyricsHighlight();
 });
 audio.addEventListener('ended', async () => {

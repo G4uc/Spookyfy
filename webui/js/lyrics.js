@@ -25,7 +25,20 @@ async function fetchLyrics(cur) {
   }
   if (lyricsCache.size >= 20) lyricsCache.delete(lyricsCache.keys().next().value);
   lyricsCache.set(cur.id, result);
-  if ((S.queue[S.qi] || {}).id === cur.id) { S.lyrics = result; if (showing()) render(); }
+  if ((S.queue[S.qi] || {}).id === cur.id) { S.lyrics = result; if (showing()) render(); else updatePlayerBar(); }
+}
+// Whether the *currently playing* song has lyrics available.
+//   true  — synced lines or plain text were found
+//   false — fetch finished and there are none (or it's live/radio audio)
+//   null  — not known yet (still loading, or S.lyrics is for another song)
+// null is treated as "assume available" by the player bar so the icon doesn't
+// flash grey during the brief fetch.
+function currentHasLyrics() {
+  const cur = S.queue[S.qi];
+  const l = S.lyrics;
+  if (!cur || !l || l.songId !== (cur.id || null)) return null;
+  if (l.none) return false;
+  return !!(l.lines || l.text);
 }
 function updateLyricsHighlight() {
   const l = S.lyrics;
