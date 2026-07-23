@@ -8,6 +8,11 @@ music-test/
 # Secrets (Last.fm key etc.) — never commit
 .env
 
+# Machine-specific config (real MUSIC_DIR / SCRIPTED_PATH paths). Copy
+# settings.conf.example -> settings.conf and edit locally; the example is the
+# committed template.
+settings.conf
+
 # Claude Code local settings
 .claude/
 

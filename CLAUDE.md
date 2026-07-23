@@ -5,12 +5,12 @@ custom purple web frontend, fronted by nginx, exposed via Tailscale Funnel.
 
 ## Layout
 - `settings.conf` — non-secret shared config (music library path, host
-  ports, the track-import script path). Committed to git with working
-  defaults, so a fresh clone needs no setup — though a couple of these
-  (`MUSIC_DIR`, `SCRIPTED_PATH`) are real paths on whichever machine last
-  edited this file, not universal defaults, so a *different* machine
-  (Windows dev box vs the Pi) needs its own edit before either resolves
-  there — see "Pi setup" below for `SCRIPTED_PATH` specifically.
+  ports, the track-import script path). **Gitignored** — it holds real,
+  machine-specific paths (`MUSIC_DIR`, `SCRIPTED_PATH`) that shouldn't be
+  committed. `settings.conf.example` is the committed template: on a fresh
+  clone, copy it to `settings.conf` and edit those two paths for this
+  machine (the Windows dev box vs the Pi each need their own) — see "Pi
+  setup" below for `SCRIPTED_PATH` specifically.
   `docker-compose.yml` reads it via `${MUSIC_DIR:-/mnt/media/music}`-style
   fallbacks, so it also works untouched. To actually change a value,
   `docker compose` needs it in its environment — run `./up.sh` instead of a
@@ -185,7 +185,25 @@ rebuilds it fully (call on track/play-state/toggle changes only) while
 `timeupdate` handler (~4×/sec) uses the latter, so the play/pause button node
 never churns and clicks on it can't be dropped mid-rebuild. Typing in search
 also skips the per-keystroke full render (only re-renders when *entering* the
-search view; the debounced `doSearch` renders results).
+search view; the debounced `doSearch` renders results). (4) Favourite hearts
+carry a `data-favkey` (`song:<id>` / `album:<id>`, emitted by the shared
+`heartBtnHtml` in `components.js`); `toggleFavSong`/`toggleFavAlbum`/
+`syncLocalFav` (`player.js`) recolour every matching heart in place via
+`refreshHearts()` (`render.js`) instead of a full render — so tapping one
+heart on a long list doesn't rebuild all rows. The exception is a view whose
+list *is* the favourite set (Liked Songs, the starred-album shelves), where
+`favViewNeedsRerender()` forces the full render so rows actually drop/appear.
+(5) Context menus render into a fixed `#sf-menu-layer` element in `index.html`
+(a sibling of `app`, like `#sf-bg`), written by `renderMenuLayer()`; the menu
+handlers (`songMenu`/`webMenu`/`queueMenu`/`plMenu`/`radioMenu`/`closeMenu` in
+`ui.js`) call it instead of `render()`, so opening/closing a ⋯ menu updates
+only that node — `render()` also calls `renderMenuLayer()` at the end to keep
+an open menu in sync after a genuine full render. When adding a new partial
+updater, extend these patterns rather than reaching for `render()`. Relatedly,
+the `.scripted` import poll (`ensureImportPoll` in `search.js`) only
+re-renders when a row actually resolves or times out, and no longer re-runs
+`webSearch()` every 5s — a slow import used to flash the list to "Searching…",
+drop typing focus, close open menus, and stutter the spinner every tick.
 
 ## Recommendation/plugin dependencies (see README "Recommendations")
 These are server-side, not code changes here — the frontend already calls

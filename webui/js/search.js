@@ -144,18 +144,36 @@ async function findDeezerPreview(title, artist) {
     return hit ? hit.preview : null;
   } catch (e) { return null; }
 }
+// Short-lived cache of the *external* Spotify/Deezer responses only, keyed by
+// query. Those are the expensive cross-service calls; the library match is
+// always recomputed fresh (a live search3 below), so a track imported since
+// the last search still shows as "on your server" — the cache never causes a
+// stale local-match.
+const webSearchCache = new Map(); // normQuery -> { sp, dz, spotifyStatus, ts }
+const WEB_SEARCH_TTL = 60000;
 async function webSearch() {
   const q = S.q.trim();
   if (!q) return;
   S.webLoading = true; render(); refocusSearch();
-  S.spotifyStatus = 'ok';
-  const [sp, dz, lib] = await Promise.all([
-    fetch('/ext/spotify/search?' + new URLSearchParams({ q, type: 'track', limit: 10 }))
-      .then(r => { if (r.status === 503) { S.spotifyStatus = 'unconfigured'; return null; } if (!r.ok) { S.spotifyStatus = 'error'; return null; } return r.json(); })
-      .catch(() => { S.spotifyStatus = 'error'; return null; }),
-    fetch('/ext/deezer/search?' + new URLSearchParams({ q, limit: 20 })).then(r => r.json()).catch(() => null),
-    sub('search3', { query: q, artistCount: 0, albumCount: 0, songCount: 100 }).catch(() => null),
-  ]);
+  const cacheKey = q.toLowerCase();
+  const cached = webSearchCache.get(cacheKey);
+  let sp, dz, lib;
+  if (cached && Date.now() - cached.ts < WEB_SEARCH_TTL) {
+    S.spotifyStatus = cached.spotifyStatus;
+    sp = cached.sp; dz = cached.dz;
+    lib = await sub('search3', { query: q, artistCount: 0, albumCount: 0, songCount: 100 }).catch(() => null);
+  } else {
+    S.spotifyStatus = 'ok';
+    [sp, dz, lib] = await Promise.all([
+      fetch('/ext/spotify/search?' + new URLSearchParams({ q, type: 'track', limit: 10 }))
+        .then(r => { if (r.status === 503) { S.spotifyStatus = 'unconfigured'; return null; } if (!r.ok) { S.spotifyStatus = 'error'; return null; } return r.json(); })
+        .catch(() => { S.spotifyStatus = 'error'; return null; }),
+      fetch('/ext/deezer/search?' + new URLSearchParams({ q, limit: 20 })).then(r => r.json()).catch(() => null),
+      sub('search3', { query: q, artistCount: 0, albumCount: 0, songCount: 100 }).catch(() => null),
+    ]);
+    webSearchCache.set(cacheKey, { sp, dz, spotifyStatus: S.spotifyStatus, ts: Date.now() });
+    if (webSearchCache.size > 40) webSearchCache.delete(webSearchCache.keys().next().value);
+  }
   if (S.q.trim() !== q) return; // stale response
   const libSongs = (lib && lib.searchResult3 && lib.searchResult3.song) || [];
 
@@ -267,16 +285,27 @@ async function graduatePendingLink(link, match) {
 }
 async function startImport(s) {
   if (!s.link || s.localSong || S.importing.has(s.link)) return;
+  // Flip the row to the spinner *before* any network round-trip. The old order
+  // awaited findAlreadyLocal (a search3 call) first and only touched
+  // S.importing afterwards, so the caller's render() ran while S.importing was
+  // still empty — the spinner didn't appear until the next 5s poll tick, which
+  // read to the user as a ~5s "nothing happens" delay on the click.
+  S.importing.set(s.link, Date.now() + importTimeoutMs(s.dur));
+  saveImporting();
+  ensureImportPoll();
+  render();
+  // Now do the "already in the library?" check in the background — if it's
+  // already there, undo the optimistic spinner and never fire the download,
+  // preserving the no-duplicate-downloads guarantee.
   const already = await findAlreadyLocal(s.title, s.artist);
   if (already) {
     s.localSong = already;
+    S.importing.delete(s.link);
+    saveImporting();
     await graduatePendingLink(s.link, already);
     render();
     return;
   }
-  S.importing.set(s.link, Date.now() + importTimeoutMs(s.dur));
-  saveImporting();
-  ensureImportPoll();
   const name = (s.artist ? s.artist + ' - ' : '') + (s.title || 'track');
   importTrack(s.link, name).then((r) => {
     if (!r.ok) { S.importing.delete(s.link); saveImporting(); toast('Import failed to start'); render(); }
@@ -328,11 +357,15 @@ async function resolveLinkAgainstLibrary(link) {
 // import also shows a spinner) never resolved: nothing was re-querying the
 // library for it unless you happened to still be on the exact search that
 // started it.
+// Returns how many links it actually resolved (matched into the library) so
+// the poll can render only when a row really flipped, instead of every tick.
 async function checkImportsAgainstLibrary() {
-  if (!S.importing.size) return;
+  if (!S.importing.size) return 0;
+  let resolved = 0;
   for (const link of [...S.importing.keys()]) {
-    await resolveLinkAgainstLibrary(link);
+    if (await resolveLinkAgainstLibrary(link)) resolved++;
   }
+  return resolved;
 }
 // Fetches and clears whatever completion reports scripted-proxy has queued
 // (see /reports in scripted-proxy/server.py) — either its own read of the
@@ -412,11 +445,17 @@ function ensureImportPoll() {
       }
     });
     if (timedOut) saveImporting();
-    checkImportsAgainstLibrary().then(render); // always runs, even if timing out just emptied S.importing — otherwise a render could get silently skipped
-    if (S.view.kind === 'search' && S.q.trim()) {
-      webSearch();
-      refreshLibrarySearch(S.q.trim()).then(render);
-    }
+    // Only re-render when something visibly changed (a row matched into the
+    // library, or a track timed out). The old code rendered every tick
+    // unconditionally AND, on the search view, re-ran webSearch() +
+    // refreshLibrarySearch() every 5s — which flashed the whole list to
+    // "Searching…", dropped typing focus, closed open menus, and re-created
+    // the spinner SVG from 0° so it visibly stuttered. That re-search was
+    // redundant: resolveLinkAgainstLibrary (via checkImportsAgainstLibrary)
+    // already flips the existing S.webRes rows to their local match without
+    // needing to be on the search view, so a gated render is enough.
+    const resolved = await checkImportsAgainstLibrary();
+    if (resolved || timedOut) render();
   }, 5000);
 }
 function refocusSearch() {

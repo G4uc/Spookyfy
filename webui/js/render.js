@@ -176,7 +176,6 @@ function render() {
         ${lyricsBodyHtml()}
       </div>` : ''}
       ${S.nowPlayingOpen ? nowPlayingHtml() : ''}
-      ${S.menu ? menuHtml() : ''}
       ${S.modal ? modalHtml() : ''}
     </div>
 
@@ -186,7 +185,19 @@ function render() {
   if (sc && prevScroll) sc.scrollTop = prevScroll;
   S.resetScroll = false;
   updatePlayerBar();
+  renderMenuLayer(); // keep an open context menu in sync after a full render
   wireEye();
+}
+
+// Writes only the #sf-menu-layer node from S.menu, so opening/closing a context
+// menu (songMenu/webMenu/queueMenu/plMenu/radioMenu/closeMenu) doesn't rebuild
+// the whole list. menuHtml() reads S.ctx/S.webRes/S.queue/S.items, which the
+// last full render already populated for the current view, so this is safe to
+// call on its own without re-rendering.
+function renderMenuLayer() {
+  const layer = document.getElementById('sf-menu-layer');
+  if (!layer) return;
+  layer.innerHTML = S.menu ? menuHtml() : '';
 }
 
 function renderView(phone) {
@@ -267,7 +278,7 @@ function renderView(phone) {
       <div style="display:flex;align-items:center;gap:18px;margin:18px 0 10px">
         <button class="bigplay" onclick="UI.playCtx(0)"><svg width="20" height="20" viewBox="0 0 24 24" fill="#fff" style="margin-left:2px"><polygon points="5 3 21 12 5 21 5 3"></polygon></svg></button>
         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="oklch(75% 0.02 320)" stroke-width="2" stroke-linecap="round" style="cursor:pointer" onclick="UI.playCtxShuffled()">${ICONS.shuffle.replace(/<svg[^>]*>|<\/svg>/g, '')}</svg>
-        ${heartBtnHtml(fav, `UI.favAlbum(${jsArg(al.id)})`, { size: 22, title: fav ? 'Remove from favourites' : 'Add to favourites' })}
+        ${heartBtnHtml(fav, `UI.favAlbum(${jsArg(al.id)})`, { size: 22, title: fav ? 'Remove from favourites' : 'Add to favourites', favKey: 'album:' + al.id })}
         <button onclick='UI.startRadioSeed(${jsArg(al.id)})' style="display:flex;align-items:center;gap:7px;background:transparent;border:1px solid oklch(35% 0.03 320);color:oklch(85% 0.02 320);padding:8px 16px;border-radius:18px;font-weight:700;font-size:12.5px;cursor:pointer">${ICONS.radio} Radio</button>
       </div>
       ${songListHtml(songs, { numbered: true })}`;
@@ -502,7 +513,7 @@ function updatePlayerBar() {
         <div style="font-size:13.5px;font-weight:600;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:${cur && cur.albumId && !phone ? 'pointer' : 'default'}" ${cur && cur.albumId && !phone ? `onclick='event.stopPropagation();UI.openAlbum(${jsArg(cur.albumId)})'` : ''}>${cur ? esc(cur.title || cur.name) : 'Nothing playing'}</div>
         <div style="font-size:12.5px;color:oklch(65% 0.02 320);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:${cur && cur.artistId && !phone ? 'pointer' : 'default'}" ${cur && cur.artistId && !phone ? `onclick='event.stopPropagation();UI.openArtist(${jsArg({ id: cur.artistId, name: cur.artist })})'` : ''}>${cur ? esc(fmtArtist(cur.artist)) : 'Pick an album or song'}</div>
       </div>
-      ${cur && cur.id ? heartBtnHtml(favOn, `UI.favSong(${jsArg(cur.id)})`, { size: 16 }) : ''}
+      ${cur && cur.id ? heartBtnHtml(favOn, `UI.favSong(${jsArg(cur.id)})`, { size: 16, favKey: 'song:' + cur.id }) : ''}
     </div>
     <div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:6px;max-width:640px;margin:0 auto;min-width:0">
       <div style="display:flex;align-items:center;gap:${phone ? '16px' : '22px'}">
@@ -563,6 +574,36 @@ function tickPlayerBar() {
   updateNowPlayingBar();
 }
 
+// Flip every rendered instance of one favourite (a song or album heart, which
+// can appear on a list row, the player bar, and the now-playing view at once)
+// in place, WITHOUT a full render(). favKey is 'song:<id>' / 'album:<id>',
+// matched against the data-favkey emitted by heartBtnHtml. Only the icon's
+// colour/fill and the `on` class change; the title tooltip is left to correct
+// itself on the next full render (a stale tooltip is harmless).
+function refreshHearts(favKey, on) {
+  const sel = '[data-favkey="' + (window.CSS && CSS.escape ? CSS.escape(favKey) : favKey) + '"]';
+  document.querySelectorAll(sel).forEach(el => {
+    el.classList.toggle('on', on);
+    const svg = el.querySelector('svg');
+    if (svg) {
+      svg.setAttribute('fill', on ? 'oklch(62% 0.2 340)' : 'none');
+      svg.setAttribute('stroke', on ? 'oklch(62% 0.2 340)' : 'oklch(75% 0.02 320)');
+    }
+  });
+}
+// True when the current view's item list is itself derived from favourite
+// state, so toggling a heart must fully re-render to add/drop the row rather
+// than just recolour the icon: the Liked Songs page (songs) and the starred
+// album shelves (home, or the Favourites album list).
+function favViewNeedsRerender(kind) {
+  const v = S.view;
+  if (kind === 'song') return v.kind === 'liked';
+  if (kind === 'album') {
+    if (v.kind === 'home') return true;
+    if (v.kind === 'albums') { const def = ALBUM_NAV.find(a => a.id === v.nav); return !!(def && def.type === 'starred'); }
+  }
+  return false;
+}
 // Full-screen "Now Playing" view (phone mini-player tap target) has its own
 // progress/play-pause elements that need the same per-tick refresh as the
 // mini player, without a full render() on every timeupdate tick.
@@ -608,7 +649,7 @@ function nowPlayingHtml() {
         <div style="font-size:21px;font-weight:800;color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:${cur.albumId ? 'pointer' : 'default'}" ${cur.albumId ? `onclick='UI.closeNowPlaying();UI.openAlbum(${jsArg(cur.albumId)})'` : ''}>${esc(cur.title || cur.name || '')}</div>
         <div style="font-size:14.5px;color:oklch(70% 0.02 320);margin-top:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:${cur.artistId ? 'pointer' : 'default'}" ${cur.artistId ? `onclick='UI.closeNowPlaying();UI.openArtist(${jsArg({ id: cur.artistId, name: cur.artist })})'` : ''}>${esc(fmtArtist(cur.artist))}</div>
       </div>
-      ${cur.id ? heartBtnHtml(favOn, `UI.favSong(${jsArg(cur.id)})`, { size: 22 }) : ''}
+      ${cur.id ? heartBtnHtml(favOn, `UI.favSong(${jsArg(cur.id)})`, { size: 22, favKey: 'song:' + cur.id }) : ''}
     </div>
     <div style="padding:22px 28px 0">
       <div class="prog" style="position:relative;height:4px;display:flex;align-items:center">

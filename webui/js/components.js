@@ -92,7 +92,7 @@ function songRowHtml(s, i, opts) {
         <div style="font-size:12.5px;color:oklch(65% 0.02 320);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${s.artistId ? `<span style="cursor:pointer" onclick='event.stopPropagation();UI.menuGoArtist(${jsArg({ id: s.artistId, name: s.artist })})'>${esc(fmtArtist(s.artist))}</span>` : esc(fmtArtist(s.artist))}${opts.showAlbum && s.album ? ' · ' + esc(s.album) : ''}</div>
       </div>
       <div style="font-size:12.5px;color:oklch(60% 0.02 320);flex-shrink:0;width:38px;text-align:right">${fmt(s.duration)}</div>
-      ${heartBtnHtml(fav, `UI.favSong(${jsArg(s.id)})`, { size: 16 })}
+      ${heartBtnHtml(fav, `UI.favSong(${jsArg(s.id)})`, { size: 16, favKey: 'song:' + s.id })}
       ${opts.showServerBadge ? `<span title="Already on your server" style="display:flex;flex-shrink:0;padding:4px;color:oklch(72% 0.17 160)">
         <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="9"></circle><polyline points="8 12 11 15 16 9"></polyline></svg>
       </span>` : ''}
@@ -408,7 +408,11 @@ function heartBtnHtml(filled, onClick, opts) {
   const size = opts.size || 15;
   const title = opts.title || (filled ? 'Remove from Liked Songs' : 'Add to Liked Songs');
   const cls = 'heart-btn' + (opts.pop ? ' pop' : '') + (opts.rowHover ? ' rowheart' : '') + (filled ? ' on' : '');
-  return `<span class="${cls}" title="${esc(title)}" onclick='event.stopPropagation();${onClick}' style="display:flex;flex-shrink:0;padding:4px;cursor:pointer">
+  // data-favkey ('song:<id>' / 'album:<id>') lets refreshHearts() flip every
+  // instance of this favourite in place after a star/unstar, instead of a full
+  // render() rebuilding the whole list just to recolour one icon.
+  const favAttr = opts.favKey ? ` data-favkey="${esc(opts.favKey)}"` : '';
+  return `<span class="${cls}"${favAttr} title="${esc(title)}" onclick='event.stopPropagation();${onClick}' style="display:flex;flex-shrink:0;padding:4px;cursor:pointer">
             <svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="${filled ? 'oklch(62% 0.2 340)' : 'none'}" stroke="${filled ? 'oklch(62% 0.2 340)' : 'oklch(75% 0.02 320)'}" stroke-width="1.8"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.6l-1-1a5.5 5.5 0 0 0-7.8 7.8l1 1L12 21l7.8-7.6 1-1a5.5 5.5 0 0 0 0-7.8z"></path></svg>
           </span>`;
 }

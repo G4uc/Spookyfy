@@ -147,7 +147,10 @@ function fmtArtist(artist) { return (artist || '').replace(/\//g, ', '); }
 async function toggleFavSong(id) {
   const has = S.favSongIds.has(id);
   try { await sub(has ? 'unstar' : 'star', { id }); if (has) S.favSongIds.delete(id); else S.favSongIds.add(id); } catch (e) {}
-  render();
+  // Recolour just this song's hearts in place unless the current view is the
+  // Liked Songs list, where the row itself must appear/disappear (full render).
+  if (favViewNeedsRerender('song')) render();
+  else refreshHearts('song:' + id, S.favSongIds.has(id));
 }
 // Keeps a web-search "like" and the real library favourite in sync once a
 // web result and a local song are known to be the same track — otherwise
@@ -161,12 +164,20 @@ async function syncLocalFav(localSong, liked) {
   try {
     await sub(liked ? 'star' : 'unstar', { id: localSong.id });
     if (liked) S.favSongIds.add(localSong.id); else S.favSongIds.delete(localSong.id);
-    render();
+    // Partial recolour instead of render() — this is also called in a loop by
+    // webSearch() over every matched liked row, where a full render per row
+    // would be wasteful. (On the Liked Songs view, membership is handled by
+    // that view's own render path, not this sync.)
+    refreshHearts('song:' + localSong.id, liked);
   } catch (e) {}
 }
 async function toggleFavAlbum(id, ev) {
   if (ev) ev.stopPropagation();
   const has = S.favAlbumIds.has(id);
   try { await sub(has ? 'unstar' : 'star', { albumId: id }); if (has) S.favAlbumIds.delete(id); else S.favAlbumIds.add(id); } catch (e) {}
-  render();
+  // Recolour just this album's hearts in place, except on views whose album
+  // list is the starred set (home shelves / Favourites), where the card must
+  // appear/disappear.
+  if (favViewNeedsRerender('album')) render();
+  else refreshHearts('album:' + id, S.favAlbumIds.has(id));
 }

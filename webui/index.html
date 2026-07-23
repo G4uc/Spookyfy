@@ -10,6 +10,11 @@
 <body>
 <div id="sf-bg"></div>
 <div id="app"></div>
+<!-- Context menus render here, a sibling of #app rather than inside it, so
+     opening/closing a ⋯ menu updates only this node (renderMenuLayer) instead
+     of rebuilding the whole list via render(). Fixed-positioned menus don't
+     care about their DOM parent. -->
+<div id="sf-menu-layer"></div>
 <input type="file" id="sf-cover-file" accept="image/*" style="display:none" onchange="handleCoverFile(event)">
 <!--
   Classic scripts sharing one global scope (no build step, no bundler) — see

@@ -1,0 +1,26 @@
+# Spookyfi shared config — non-secret (paths, host ports).
+#
+# TEMPLATE: copy this file to `settings.conf` and edit the paths for your
+# machine. `settings.conf` itself is gitignored, so your real MUSIC_DIR /
+# SCRIPTED_PATH never get committed.
+#
+# docker-compose.yml falls back to these same defaults on its own
+# (${MUSIC_DIR:-/mnt/media/music} etc.), so editing this file alone does
+# nothing by itself. To actually apply a changed value, docker compose needs
+# it in its environment — run `./up.sh` (which sources this file) instead of
+# a bare `docker compose up -d`, or copy the value into .env instead (same
+# file the API keys live in).
+
+# Where your music library lives on the host (Artist/Album/track.mp3 layout
+# works best).
+MUSIC_DIR='/mnt/media/music'
+
+# Host ports Navidrome and the Spookyfi frontend are exposed on.
+NAVIDROME_PORT=4533
+SPOOKYFI_UI_PORT=4534
+
+# Absolute path to the machine-specific track-import script the scripted-proxy
+# runs (Windows: a .ps1; Pi/Linux: a chmod +x script with a valid shebang).
+# Edit this per machine — see "Pi setup" in CLAUDE.md. This is just a
+# placeholder.
+SCRIPTED_PATH='/path/to/your/scripted.sh'

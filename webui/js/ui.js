@@ -153,8 +153,8 @@ const UI = {
   closeNowPlaying: () => { S.nowPlayingOpen = false; render(); },
   toggleBio: () => { S.bioExpanded = !S.bioExpanded; render(); },
   jumpQueue: (i) => { S.qi = i; startCurrent(); },
-  queueMenu: (i, ev) => { ev.stopPropagation(); S.menu = { kind: 'queue', i, x: ev.clientX, y: ev.clientY }; render(); },
-  queueFavSong: (i) => { const s = S.queue[i]; S.menu = null; if (s && s.id) toggleFavSong(s.id); else render(); },
+  queueMenu: (i, ev) => { ev.stopPropagation(); S.menu = { kind: 'queue', i, x: ev.clientX, y: ev.clientY }; renderMenuLayer(); },
+  queueFavSong: (i) => { const s = S.queue[i]; S.menu = null; renderMenuLayer(); if (s && s.id) toggleFavSong(s.id); },
   queueShare: async (i) => {
     const s = S.queue[i]; S.menu = null; render();
     if (!s || !s.id) return;
@@ -206,10 +206,10 @@ const UI = {
     saveQueueState();
     render();
   },
-  songMenu: (i, ev) => { ev.stopPropagation(); S.menu = { kind: 'song', i, x: ev.clientX, y: ev.clientY }; render(); },
-  webMenu: (i, ev) => { ev.stopPropagation(); S.menu = { kind: 'websong', i, x: ev.clientX, y: ev.clientY }; render(); },
-  plMenu: (ev) => { ev.stopPropagation(); S.menu = { kind: 'playlist', x: ev.clientX, y: ev.clientY }; render(); },
-  menuFavSong: (i) => { const s = S.ctx[i]; S.menu = null; if (s) toggleFavSong(s.id); else render(); },
+  songMenu: (i, ev) => { ev.stopPropagation(); S.menu = { kind: 'song', i, x: ev.clientX, y: ev.clientY }; renderMenuLayer(); },
+  webMenu: (i, ev) => { ev.stopPropagation(); S.menu = { kind: 'websong', i, x: ev.clientX, y: ev.clientY }; renderMenuLayer(); },
+  plMenu: (ev) => { ev.stopPropagation(); S.menu = { kind: 'playlist', x: ev.clientX, y: ev.clientY }; renderMenuLayer(); },
+  menuFavSong: (i) => { const s = S.ctx[i]; S.menu = null; renderMenuLayer(); if (s) toggleFavSong(s.id); },
   shareSong: async (i) => {
     const s = S.ctx[i]; S.menu = null; render();
     if (!s) return;
@@ -243,7 +243,7 @@ const UI = {
       if (w) w.location = searchUrl; else window.open(searchUrl, '_blank');
     }
   },
-  closeMenu: () => { S.menu = null; render(); },
+  closeMenu: () => { S.menu = null; renderMenuLayer(); },
   closeModal: () => { S.modal = null; S.cropState = null; S.coverTarget = null; render(); },
   toggleImportBatchDetails: () => { if (S.playlistImportBatch) S.playlistImportBatch.expanded = !S.playlistImportBatch.expanded; render(); },
   dismissImportBatch: () => { S.playlistImportBatch = null; render(); },
@@ -399,7 +399,7 @@ const UI = {
   openNewRadio: () => { S.modal = { type: 'radioCreate', station: null }; render(); const el = document.getElementById('sf-modal-input'); if (el) el.focus(); },
   openEditRadio: (i) => { const r = S.items[i]; S.menu = null; S.modal = { type: 'radioEdit', station: r }; render(); const el = document.getElementById('sf-modal-input'); if (el) el.focus(); },
   openDeleteRadio: (i) => { const r = S.items[i]; S.menu = null; S.modal = { type: 'radioDelete', station: r }; render(); },
-  radioMenu: (i, ev) => { ev.stopPropagation(); S.menu = { kind: 'radio', i, x: ev.clientX, y: ev.clientY }; render(); },
+  radioMenu: (i, ev) => { ev.stopPropagation(); S.menu = { kind: 'radio', i, x: ev.clientX, y: ev.clientY }; renderMenuLayer(); },
   confirmModal: async () => {
     const m = S.modal; if (!m) return;
     try {

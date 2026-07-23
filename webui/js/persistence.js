@@ -56,13 +56,27 @@ function saveCoverEntry(kind, id, dataUrl) {
   const key = kind + ':' + id;
   const next = { ...S.covers };
   if (dataUrl) next[key] = dataUrl; else delete next[key];
-  try {
-    localStorage.setItem('sf-covers-' + S.auth.u, JSON.stringify(next));
-    S.covers = next;
-    return true;
-  } catch (e) {
-    toast('Could not save — storage is full');
-    return false;
+  const storeKey = 'sf-covers-' + S.auth.u;
+  // Cover images are base64 data URLs and share the ~5MB localStorage quota
+  // with view/queue/import state. If they fill it, not just this save fails —
+  // every *other* setItem (saveViewState, saveQueueState) starts throwing
+  // silently, which is a latent way to break refresh-restore. So on a quota
+  // error, evict the oldest cover(s) to make room and retry, keeping the small
+  // critical keys writable. Object keys preserve insertion order, so the first
+  // key is the least-recently-added; never evict the one we're setting now.
+  let evicted = false;
+  while (true) {
+    try {
+      localStorage.setItem(storeKey, JSON.stringify(next));
+      S.covers = next;
+      if (evicted) toast('Freed space by removing an older custom cover');
+      return true;
+    } catch (e) {
+      const oldest = Object.keys(next).find(k => k !== key);
+      if (!oldest) { toast('Could not save — storage is full'); return false; }
+      delete next[oldest];
+      evicted = true;
+    }
   }
 }
 function customCover(kind, id) { return (S.covers || {})[kind + ':' + id] || null; }
@@ -141,10 +155,23 @@ function loadViewState() {
   if (!S.auth) return;
   try {
     const raw = JSON.parse(localStorage.getItem('sf-view-' + S.auth.u));
-    if (!raw || !raw.view || !VIEW_KINDS.includes(raw.view.kind)) return;
-    if (!Array.isArray(raw.stack) || !raw.stack.every(v => v && VIEW_KINDS.includes(v.kind))) return;
-    S.view = raw.view;
-    viewStack = raw.stack;
+    if (!raw || !raw.view) return;
+    // Validate per-entry, not all-or-nothing. The old code rejected the entire
+    // saved state (view + stack) if *any* stack entry — or the top view — was a
+    // non-restorable kind (e.g. a 'spotifyPlaylist' import preview). That dumped
+    // you to Home on refresh even when the page you were actually on (say, a
+    // normal playlist) was perfectly restorable but a stray preview sat buried
+    // in the back-stack. Now: drop only the bad stack frames, and if the top
+    // view itself isn't restorable, fall back to the nearest valid view rather
+    // than to Home.
+    const stack = (Array.isArray(raw.stack) ? raw.stack : []).filter(v => v && VIEW_KINDS.includes(v.kind));
+    if (VIEW_KINDS.includes(raw.view.kind)) {
+      S.view = raw.view;
+      viewStack = stack;
+    } else if (stack.length) {
+      S.view = stack.pop();
+      viewStack = stack;
+    }
   } catch (e) {}
 }
 
